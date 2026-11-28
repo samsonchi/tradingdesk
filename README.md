@@ -1,0 +1,70 @@
+# tradingdesk
+
+A browser-based charting workstation modeled on TradingView's layout and colors. Live prices come from the **Deriv public WebSocket API** (`wss://api.derivws.com/trading/v1/options/ws/public`), which needs no account or API key.
+
+## Run
+
+It's plain static files with no build step:
+
+```bash
+cd tradingdesk
+python3 -m http.server 8765
+# open http://localhost:8765
+```
+
+(Opening `index.html` directly from disk also works.)
+
+## Features
+
+- **Charts**: Bars, Candles, Hollow candles, Heikin Ashi, Line, Line with markers, Step, Area, Baseline, Columns
+- **Intervals**: 1 tick, 1m, 2m, 3m, 5m, 10m, 15m, 30m, 1h, 2h, 4h, 8h, 1D, 1W, 1M. Older history loads as you scroll left
+- **Ranges**: 1D, 5D, 1M, 3M, 6M, YTD, 1Y, 5Y, All. Also go-to-date, %, log and auto scale
+- **Indicators** (20): MA, EMA, WMA, MA Ribbon, Bollinger, Keltner, Donchian, Parabolic SAR, Supertrend, RSI, MACD, Stochastic, Stoch RSI, CCI, Williams %R, Momentum, ROC, ATR, DMI/ADX, StDev. Each has editable inputs and colors, and oscillators open in their own resizable panes
+- **Drawing tools**: 84 TradingView-style tools in the same groups:
+  - *Cursors*: cross, dot, arrow, demonstration (laser trail), eraser
+  - *Lines*: trend line, ray, info line, extended line, trend angle, horizontal line/ray, vertical line, cross line
+  - *Channels*: parallel channel, regression trend, flat top/bottom, disjoint channel
+  - *Pitchforks*: pitchfork, Schiff, modified Schiff, inside pitchfork
+  - *Fibonacci*: retracement, trend-based extension, channel, time zone, speed resistance fan, trend-based time, circles, spiral, speed resistance arcs, wedge, pitchfan
+  - *Gann*: box, square fixed, square, fan
+  - *Patterns*: XABCD, Cypher, head and shoulders, ABCD, triangle, three drives
+  - *Elliott waves*: impulse, correction, triangle, double combo, triple combo
+  - *Cycles*: cyclic lines, time cycles, sine line
+  - *Forecasting*: long/short position (live outcome from the bars, risk/reward, quantity, P&L), forecast, bars pattern, ghost feed, projection, anchored VWAP, fixed range profile
+  - *Measurers*: price range, date range, date and price range
+  - *Shapes*: brush, highlighter, arrow marker, arrow, arrow up/down marks, rectangle, rotated rectangle, path, circle, ellipse, polyline, triangle, arc, curve, double curve
+  - *Annotation*: text, anchored text, note, anchored note, signpost, callout, comment, price label, price note, flag mark, and 80 emojis/icons
+  - *Also*: measure, zoom, weak/strong magnet, stay-in-drawing mode, lock, hide (drawings/indicators/positions), remove, and a draggable favorites toolbar
+- **Drawing editing**:
+  - you can click-click or click-drag to create, drag handles or move the whole drawing, and hold Shift to snap the angle
+  - a floating style toolbar, a right-click menu, and a properties dialog with Style, Text, Coordinates and Visibility-per-interval tabs
+  - editable Fib/Gann levels, text written inline on the chart, copy/paste/clone, z-order, and price/time labels on the axes for the selected drawing
+- **Persistence**: drawings, the per-symbol undo/redo history, the last-used tool in each group, the active tool, the last style used for each tool, favorites and magnet/lock/hide states all reload automatically
+- **Watchlist** with sections and live flashing quotes, plus a symbol details panel (day and 52-week range, performance)
+- **Hotlists** that scan every Deriv market for gainers, losers and the most volatile
+- **Price alerts**: crossing, up, down, greater than, less than. They notify by popup, sound and browser notification
+- **Bar Replay** with play/pause, step and speed controls
+- **Paper trading** that fills at live bid/ask, with SL/TP, P&L, order history and balance/equity
+- **Compare** overlays (percent scale), snapshots (download, copy, open), light/dark themes, layout save, export and import
+- **Keyboard shortcuts**: type a letter for symbol search, type a number for the interval, `/` for indicators, `Alt+T/H/V/F` for drawing tools, `Alt+A` for an alert, `Ctrl+Z/Y`, `Ctrl+S`. Press `?` for the full list
+
+All state (layout, drawings, alerts, watchlist, paper trades) is stored in `localStorage`.
+
+## Files
+
+```
+index.html
+css/style.css
+js/deriv.js        WebSocket client (request/subscribe, auto-reconnect, resubscribe)
+js/indicators.js   indicator math
+js/drawings.js     canvas drawing-tool engine
+js/icons.js        SVG icon set
+js/app.js          application
+vendor/lightweight-charts.js   TradingView Lightweight Charts v5.3 (Apache-2.0)
+```
+
+## Notes about the data
+
+- Deriv only serves about **one year of daily history** and a limited window of intraday data, so 5Y and All show whatever exists.
+- Forex, OTC indices and metals close on weekends. History still loads, but live streaming starts when the market reopens. Synthetic indices and crypto trade 24/7.
+- Deriv candles have no volume, so there are no volume-based indicators.

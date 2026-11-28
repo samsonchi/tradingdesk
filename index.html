@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>tradingdesk</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23131722'/%3E%3Cpath d='M7 21l6-7 5 4 7-9' stroke='%2300c2a8' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+<div id="app" class="theme-light">
+  <!-- ================= TOP BAR ================= -->
+  <header class="topbar">
+    <button class="tb-btn icon" id="btn-menu" title="Menu"><span data-i="menu"></span></button>
+    <button class="symbol-btn" id="btn-symbol" title="Symbol Search">
+      <span class="sym-text" id="top-symbol">EURUSD</span><span data-i="search-sm" class="sym-ico"></span>
+    </button>
+    <button class="tb-btn icon" id="btn-compare" title="Compare or Add Symbol"><span data-i="plus-circle"></span></button>
+    <div class="sep"></div>
+    <button class="tb-btn" id="btn-interval" title="Interval"><span id="top-interval">D</span></button>
+    <div class="sep"></div>
+    <button class="tb-btn icon" id="btn-charttype" title="Chart type"><span id="top-charttype" data-i="ct-candles"></span></button>
+    <div class="sep"></div>
+    <button class="tb-btn" id="btn-indicators" title="Indicators, metrics &amp; strategies"><span data-i="indicators"></span><span class="lbl">Indicators</span></button>
+    <button class="tb-btn icon" id="btn-templates" title="Indicator templates"><span data-i="chev-down"></span></button>
+    <div class="sep"></div>
+    <button class="tb-btn" id="btn-alert" title="Create Alert"><span data-i="alarm"></span><span class="lbl">Alert</span></button>
+    <button class="tb-btn" id="btn-replay" title="Bar Replay"><span data-i="replay"></span><span class="lbl">Replay</span></button>
+    <div class="sep"></div>
+    <button class="tb-btn icon" id="btn-undo" title="Undo (Ctrl+Z)"><span data-i="undo"></span></button>
+    <button class="tb-btn icon" id="btn-redo" title="Redo (Ctrl+Y)"><span data-i="redo"></span></button>
+    <div class="spacer"></div>
+    <button class="tb-btn icon" id="btn-layout" title="Layout"><span data-i="layout"></span></button>
+    <div class="save-group">
+      <button class="tb-btn save-btn" id="btn-save" title="Save layout (Ctrl+S)"><span class="save-name" id="layout-name">Unnamed</span><span class="save-sub" id="save-sub">Save</span></button>
+      <button class="tb-btn icon" id="btn-save-menu" title="Manage layouts"><span data-i="chev-down"></span></button>
+    </div>
+    <div class="sep"></div>
+    <button class="tb-btn icon" id="btn-quicksearch" title="Quick Search"><span data-i="zoom-search"></span></button>
+    <button class="tb-btn icon" id="btn-settings" title="Settings"><span data-i="gear"></span></button>
+    <button class="tb-btn icon" id="btn-fullscreen" title="Fullscreen mode"><span data-i="fullscreen"></span></button>
+    <button class="tb-btn icon" id="btn-snapshot" title="Take a snapshot"><span data-i="camera"></span></button>
+    <button class="tb-btn icon" id="btn-theme" title="Toggle dark theme"><span data-i="moon"></span></button>
+    <button class="pill-btn outline" id="btn-trade">Trade</button>
+    <button class="pill-btn solid" id="btn-publish" title="Live data from Deriv">
+      <span class="live-dot" id="conn-dot"></span><span id="conn-text">Connecting…</span>
+    </button>
+  </header>
+
+  <main class="layout">
+    <!-- ================= LEFT DRAWING TOOLBAR ================= -->
+    <nav class="lefttools" id="lefttools"></nav>
+
+    <!-- ================= CENTER ================= -->
+    <section class="center">
+      <div class="chart-wrap" id="chart-wrap">
+        <div id="chart-host"></div>
+
+        <div class="legend" id="legend">
+          <div class="lg-row lg-title">
+            <span class="lg-ico" id="lg-ico"></span>
+            <span class="lg-name" id="lg-name">—</span>
+            <span class="lg-status" id="lg-status"></span>
+            <span class="lg-ohlc" id="lg-ohlc"></span>
+          </div>
+          <div class="lg-row lg-trade" id="lg-trade">
+            <button class="trade-box sell" id="lg-sell"><b id="lg-bid">—</b><span>SELL</span></button>
+            <span class="spread" id="lg-spread"></span>
+            <button class="trade-box buy" id="lg-buy"><b id="lg-ask">—</b><span>BUY</span></button>
+          </div>
+          <div class="lg-compares" id="lg-compares"></div>
+          <div class="lg-inds" id="lg-inds-0"></div>
+          <button class="lg-collapse" id="lg-collapse" title="Hide indicator legend"><span data-i="chev-up"></span></button>
+        </div>
+        <div id="pane-legends"></div>
+
+        <div class="chart-msg hidden" id="chart-msg"></div>
+        <div class="brand-mark" id="brand-mark"><span data-i="logo"></span><b>tradingdesk</b></div>
+
+        <div class="replay-bar hidden" id="replay-bar">
+          <span class="rp-title"><span data-i="replay"></span></span>
+          <button class="rp-btn" id="rp-select" title="Select bar"><span data-i="select-bar"></span><span>Select bar</span></button>
+          <button class="rp-btn" id="rp-play" title="Play / Pause (Shift+↓)"><span data-i="play"></span></button>
+          <button class="rp-btn" id="rp-step" title="Forward (Shift+→)"><span data-i="step"></span></button>
+          <select id="rp-speed" title="Replay speed">
+            <option value="10">10x</option><option value="3">3x</option><option value="1" selected>1x</option>
+            <option value="0.5">0.5x</option><option value="0.3">0.3x</option><option value="0.1">0.1x</option>
+          </select>
+          <span class="rp-info" id="rp-info"></span>
+          <button class="rp-btn" id="rp-realtime" title="Jump to real-time"><span data-i="to-end"></span></button>
+          <button class="rp-btn" id="rp-exit" title="Exit replay"><span data-i="close"></span></button>
+        </div>
+
+        <div class="draw-toolbar hidden" id="draw-toolbar">
+          <span class="dt-grip" data-i="grip" title="Drag"></span>
+          <label class="dt-color" id="dt-line-wrap" title="Line color"><input type="color" id="dt-color" /><span id="dt-color-sw"></span></label>
+          <label class="dt-color dt-ico" id="dt-fill-wrap" title="Background color"><input type="color" id="dt-fill" /><span data-i="fill-color"></span></label>
+          <label class="dt-color dt-ico" id="dt-text-wrap" title="Text color"><input type="color" id="dt-tcolor" /><span data-i="text-color"></span></label>
+          <select id="dt-width" title="Line width"><option value="1">1px</option><option value="2">2px</option><option value="3">3px</option><option value="4">4px</option></select>
+          <select id="dt-dash" title="Line style"><option value="0">───</option><option value="1">- - -</option><option value="2">·····</option></select>
+          <select id="dt-font" title="Font size"><option>10</option><option>11</option><option>12</option><option>14</option><option>16</option><option>20</option><option>24</option><option>28</option><option>32</option><option>40</option><option>48</option><option>64</option></select>
+          <button id="dt-text" title="Text"><span data-i="text"></span></button>
+          <button id="dt-settings" title="Settings"><span data-i="gear"></span></button>
+          <button id="dt-alert" title="Add alert"><span data-i="alarm"></span></button>
+          <button id="dt-lock" title="Lock"><span data-i="lock"></span></button>
+          <button id="dt-delete" title="Remove"><span data-i="trash"></span></button>
+          <button id="dt-more" title="More"><span data-i="dots"></span></button>
+        </div>
+      </div>
+
+      <div class="bottombar">
+        <div class="ranges" id="ranges"></div>
+        <div class="sep"></div>
+        <button class="bb-btn icon" id="btn-goto" title="Go to date"><span data-i="calendar-goto"></span></button>
+        <div class="spacer"></div>
+        <span class="clock" id="clock">--:--:-- UTC</span>
+        <div class="sep"></div>
+        <button class="bb-btn" id="btn-pct" title="Toggle percentage scale">%</button>
+        <button class="bb-btn" id="btn-log" title="Toggle log scale">log</button>
+        <button class="bb-btn on" id="btn-auto" title="Toggle auto scale">auto</button>
+      </div>
+
+      <div class="bottom-panel" id="bottom-panel">
+        <div class="bp-tabs">
+          <button class="bp-tab active" data-tab="trading">Paper Trading</button>
+          <button class="bp-tab" data-tab="history">Order History</button>
+          <button class="bp-tab" data-tab="alertlog">Alerts Log</button>
+          <div class="spacer"></div>
+          <button class="tb-btn icon" id="bp-toggle" title="Collapse panel"><span data-i="chev-down"></span></button>
+        </div>
+        <div class="bp-body" id="bp-body"></div>
+      </div>
+    </section>
+
+    <!-- ================= RIGHT PANEL ================= -->
+    <aside class="rightpanel" id="rightpanel"></aside>
+
+    <nav class="righticons" id="righticons">
+      <button data-panel="watchlist" title="Watchlist, details and news"><span data-i="watchlist"></span></button>
+      <button data-panel="alerts" title="Alerts"><span data-i="alarm"></span></button>
+      <button data-panel="objects" title="Object Tree"><span data-i="layers"></span></button>
+      <button data-panel="hotlist" title="Hotlists"><span data-i="fire"></span></button>
+      <button data-panel="notifications" title="Notifications"><span data-i="bell"></span><i class="badge hidden" id="notif-badge"></i></button>
+      <div class="spacer"></div>
+      <button data-action="trade" title="Trading panel"><span data-i="trade"></span></button>
+      <button data-action="help" title="Help &amp; shortcuts"><span data-i="help"></span></button>
+    </nav>
+  </main>
+
+  <div id="overlay-root"></div>
+  <div id="toasts"></div>
+</div>
+
+<script src="vendor/lightweight-charts.js"></script>
+<script src="js/deriv.js"></script>
+<script src="js/indicators.js"></script>
+<script src="js/icons.js"></script>
+<script src="js/tools.js"></script>
+<script src="js/drawings.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
