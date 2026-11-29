@@ -76,7 +76,7 @@
     alerts: [], alertLog: [], positions: [], orders: [], balance: 100000, orderQty: 1000,
     settings: { upColor: '#089981', downColor: '#F23645', grid: true, watermark: false, brand: true, scaleMode: 0, autoScale: true, crosshair: 'cross', showBidAsk: true },
     rightPanel: 'watchlist', rightOpen: true, bottomOpen: false, bottomTab: 'trading', layoutName: 'Unnamed', toolMemory: {}, magnet: 'off',
-    toolDefaults: {}, drawHistory: {}, favIntervals: ['1', '5', '15', '60', '240', 'D'], mFavBar: { show: true, x: null, y: null }, favTools: ['trend', 'hline', 'fib', 'rect', 'longpos', 'text'], favBar: { show: false, x: null, y: null }, lastTool: 'cursor', cursorMode: 'cross', drawFlags: { stay: false, lock: false, hide: false }, hideInd: false, hidePos: false,
+    toolDefaults: {}, drawHistory: {}, favIntervals: ['1', '5', '15', '60', '240', 'D'], mFavBar: { show: false, x: null, y: null }, mFavV: 2, favTools: ['trend', 'hline', 'fib', 'rect', 'longpos', 'text'], favBar: { show: false, x: null, y: null }, lastTool: 'cursor', cursorMode: 'cross', drawFlags: { stay: false, lock: false, hide: false }, hideInd: false, hidePos: false,
   };
 
   const STORE_KEY = 'tradingdesk.v1';
@@ -89,6 +89,7 @@
         st.drawFlags = { ...DEFAULT_STATE.drawFlags, ...(st.drawFlags || {}) };
         st.favBar = { ...DEFAULT_STATE.favBar, ...(st.favBar || {}) };
         st.mFavBar = { ...DEFAULT_STATE.mFavBar, ...(st.mFavBar || {}) };
+        if (st.mFavV !== 2) { st.mFavBar = { show: false, x: null, y: null }; st.mFavV = 2; st.mDrawOpen = false; }
         if (!Array.isArray(st.favIntervals)) st.favIntervals = DEFAULT_STATE.favIntervals.slice();
         for (const list of Object.values(st.drawings || {})) for (const d of list) {
           if ((d.type === 'emoji' || d.type === 'text') && d.fontSize == null) d.fontSize = d.width || (d.type === 'emoji' ? 28 : 14);
@@ -1623,6 +1624,11 @@
         b.classList.toggle('active', this.drawings.tool === id);
         bar.appendChild(b);
       });
+      if (this.mobile) {
+        const more = h('<button class="fav-more" title="All drawing tools"><span data-i="dots"></span></button>');
+        more.onclick = () => { if (!this.state.mDrawOpen) $('#btn-draw-toggle').click(); this.updateMobileBar(); };
+        bar.appendChild(more);
+      }
       TD.hydrateIcons(bar);
       const pos = cfg;
       bar.style.left = bar.style.top = bar.style.transform = '';
@@ -1674,6 +1680,11 @@
       this.updateToggleButtons();
       $$('#fav-bar button[data-tool]').forEach((b) => b.classList.toggle('active', b.dataset.tool === id));
       this.state.lastTool = dtool === 'cursor' ? 'cursor' : id;
+      if (this.mobile && this.state.mDrawOpen && dtool !== 'cursor' && def.kind !== 'cursor') {
+        this.state.mDrawOpen = false; $('#app').classList.remove('draw-open');
+        if (this.state.favTools.length) { this.state.mFavBar.show = true; this.renderFavBar(); }
+        this.updateMobileBar();
+      }
       this.saveState();
     },
 
@@ -2236,7 +2247,7 @@
       iw.querySelector('.w-cur').textContent = this.iv().short === 'D' ? '1D' : this.iv().short;
       iw.querySelector('.w-prev').textContent = k > 1 ? IVMAP[favs[(j < 0 ? 0 : j - 1 + k) % k]].short : '';
       iw.querySelector('.w-next').textContent = k > 1 ? IVMAP[favs[(j < 0 ? 0 : j + 1) % k]].short : '';
-      $('#m-draw').classList.toggle('on', !!this.state.mDrawOpen);
+      $('#m-draw').classList.toggle('on', !!(this.state.mDrawOpen || this.state.mFavBar.show));
     },
     // vertical swipe = step through the list, tap = open the full picker
     makeWheel(el, step, tap) {
@@ -2275,7 +2286,16 @@
         this.setInterval(favs[((j < 0 ? -1 : j) + dir + favs.length) % favs.length]);
       }, () => this.openIntervalMenu($('#m-iv-wheel')));
       $('#m-title').onclick = () => this.openSymbolSearch();
-      $('#m-draw').onclick = () => { $('#btn-draw-toggle').click(); this.updateMobileBar(); };
+      $('#m-draw').onclick = () => {
+        const st = this.state;
+        if (st.mDrawOpen || st.mFavBar.show) {          // leave drawing mode
+          st.mFavBar.show = false;
+          if (st.mDrawOpen) $('#btn-draw-toggle').click();
+          this.setTool('cursor');
+        } else if (st.favTools.length) st.mFavBar.show = true;
+        else $('#btn-draw-toggle').click();               // no favourites yet: show every tool
+        this.renderFavBar(); this.updateMobileBar(); this.saveState();
+      };
       $('#m-ind').onclick = () => this.openIndicators();
       $('#m-undo').onclick = () => this.drawings.undo();
       $('#m-chart-more').onclick = (e) => openMenu(e.currentTarget, [

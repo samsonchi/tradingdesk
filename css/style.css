@@ -668,3 +668,31 @@ kbd { font-family: inherit; font-size: 12px; background: var(--tag-bg); border: 
 
 @media (max-width: 1500px) and (min-width: 769px) { #btn-alert .lbl, #btn-replay .lbl { display: none; } }
 #top-interval svg { width: 22px; height: 22px; display: block; }
+
+/* ---- mobile v2.1: slimmer strip, cleaner bars ---- */
+@media (max-width: 768px) {
+  .m-chartbar { height: 48px; flex-basis: 48px; padding-left: 14px; }
+  .m-chartbar button { width: 42px; height: 42px; }
+  .m-chartbar button svg { width: 24px; height: 24px; }
+  .wheel { height: 48px; padding-right: 18px; }
+  .wheel .w-cur { font-size: 19px; line-height: 22px; letter-spacing: -.2px; }
+  /* neighbours: faint and half-hidden at the edges, like TradingView's picker */
+  .wheel .w-prev, .wheel .w-next { font-size: 15px; font-weight: 700; line-height: 18px; height: 13px; color: rgba(240,243,250,.18); }
+  .wheel .w-prev { display: flex; align-items: flex-end; }
+  .wheel .w-next { display: flex; align-items: flex-start; }
+  .wheel.iv { min-width: 58px; padding-left: 6px; }
+  .mobile-nav { height: 54px; flex-basis: 54px; }
+  .mobile-nav button svg { width: 24px; height: 24px; }
+  .mobile-nav button b { font-size: 10.5px; }
+  .rightpanel, .bottom-panel { bottom: calc(54px + env(safe-area-inset-bottom)) !important; }
+  #toasts { bottom: 112px; }
+
+  .fav-bar { top: 64px; left: 6px; padding: 2px; gap: 0; border-radius: 8px; background: rgba(30,34,45,.94); }
+  .fav-bar button { width: 34px; height: 34px; border-radius: 6px; }
+  .fav-bar button svg { width: 22px; height: 22px; }
+  .fav-bar .dt-grip { height: 14px; width: 34px; }
+  .fav-bar .dt-grip svg { width: 18px; height: 18px; }
+  .fav-bar .fav-more { color: #9598a1; }
+  .lefttools { width: 46px; flex-basis: 46px; }
+  .lt-btn { width: 38px; height: 38px; }
+}
