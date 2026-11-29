@@ -70,11 +70,13 @@
         <button class="draw-toggle m-only" id="btn-draw-toggle" title="Drawing tools"><span data-i="edit"></span></button>
 
         <div class="m-head m-only" id="m-head">
-          <button class="m-title" id="m-title"><b id="m-code">—</b></button>
-          <span class="m-pill" id="m-pill"><i></i><span></span></span>
-          <span class="m-exch" id="m-exch"></span>
-          <div class="m-ohlc" id="m-ohlc"></div>
+          <button class="m-title" id="m-title"><span id="m-code">—</span><span class="m-sym-dots">ooo</span></button>
+          <span class="m-pill" id="m-pill" title="Market status"><i class="seg st"><b></b></i><i class="seg rt" title="Real-time data"><span data-i="bolt"></span></i></span>
+          <div class="spacer"></div>
+          <button class="m-cur" id="m-cur"><span id="m-cur-txt">USD</span><span data-i="chev-down"></span></button>
         </div>
+        <div class="m-ohlc m-only" id="m-ohlc"></div>
+        <div class="m-wheel-pop hidden" id="m-wheel-pop"></div>
         <div class="legend" id="legend">
           <div class="lg-row lg-title">
             <span class="lg-ico" id="lg-ico"></span>
@@ -167,20 +169,24 @@
   </main>
 
   <div class="m-chartbar m-only" id="m-chartbar">
-    <div class="wheel" id="m-sym-wheel" title="Swipe to change symbol, tap to search"><span class="w-prev"></span><b class="w-cur"></b><span class="w-next"></span></div>
-    <div class="wheel iv" id="m-iv-wheel" title="Swipe for favorite intervals, tap for all"><span class="w-prev"></span><b class="w-cur"></b><span class="w-next"></span></div>
-    <div class="spacer"></div>
-    <button id="m-draw" title="Drawing tools"><span data-i="edit"></span></button>
-    <button id="m-ind" title="Indicators"><span data-i="indicators"></span></button>
-    <button id="m-chart-more" title="More"><span data-i="dots"></span></button>
-    <i class="vsep"></i>
-    <button id="m-undo" title="Undo"><span data-i="undo"></span></button>
+    <div class="m-cb-scroll">
+      <div class="wheel" id="m-sym-wheel"><span class="w-prev"></span><b class="w-cur"></b><span class="w-next"></span></div>
+      <div class="wheel iv" id="m-iv-wheel"><span class="w-prev"></span><b class="w-cur"></b><span class="w-next"></span></div>
+      <button id="m-draw" title="Drawings"><span data-i="pencil"></span></button>
+      <button id="m-trade" title="Trade"><span data-i="broker"></span></button>
+      <button id="m-chart-more" title="Analysis hub"><span data-i="ooo"></span></button>
+      <i class="vsep"></i>
+      <button id="m-undo" title="Undo"><span data-i="undo"></span></button>
+      <button id="m-redo" title="Redo"><span data-i="redo"></span></button>
+      <button id="m-full" title="Fullscreen"><span data-i="fullscreen"></span></button>
+      <button id="m-share" title="Share"><span data-i="share"></span></button>
+    </div>
   </div>
   <nav class="mobile-nav m-only" id="mobile-nav">
-    <button data-tab="watchlist"><span data-i="watchlist"></span><b>Watchlist</b></button>
-    <button data-tab="chart" class="active"><span data-i="ct-line"></span><b>Chart</b></button>
-    <button data-tab="hotlist"><span data-i="fire"></span><b>Explore</b></button>
-    <button data-tab="trade"><span data-i="trade"></span><b>Trade</b></button>
+    <button data-tab="watchlist"><span data-i="nav-watchlist"></span><b>Watchlist</b></button>
+    <button data-tab="chart" class="active"><span data-i="nav-chart"></span><b>Chart</b></button>
+    <button data-tab="hotlist"><span data-i="compass"></span><b>Explore</b></button>
+    <button data-tab="trade"><span data-i="nav-trade"></span><b>Trade</b></button>
     <button data-tab="menu"><span data-i="menu"></span><b>Menu</b><i class="badge hidden" id="m-menu-badge"></i></button>
   </nav>
 

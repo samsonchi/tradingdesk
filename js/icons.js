@@ -163,6 +163,32 @@
     'text-color': S('<path d="M9 19l5-12 5 12M11 15h6"/><path d="M6 23h16" stroke-width="3" stroke="var(--tc, currentColor)"/>'),
     'fill-color': S('<path d="M7 13l7-7 7 7-7 7z"/><path d="M6 23h16" stroke-width="3" stroke="var(--fc, currentColor)"/>'),
 
+
+    // ---- mobile (TradingView app style) ----
+    bolt: S('<path d="M15 4L8 15h5l-1 9 7-11h-5z" fill="currentColor" stroke="none"/>'),
+    pencil: S('<path d="M6 22l1.2-4.6L18.3 6.3a2 2 0 012.8 0l.6.6a2 2 0 010 2.8L10.6 20.8z"/><path d="M16.5 8l3.5 3.5M5 25.5h7"/>'),
+    broker: S('<path d="M4 16l5-5 4 4 5-5 6 6"/><path d="M4 20l5-5 4 4 5-5 6 6"/>'),
+    ooo: S('<circle cx="7" cy="14" r="2.2"/><circle cx="14" cy="14" r="2.2"/><circle cx="21" cy="14" r="2.2"/>'),
+    share: S('<path d="M14 17V5M9 9.5L14 4.5l5 5"/><path d="M8 13H6.5v10.5h15V13H20"/>'),
+    'nav-watchlist': S('<path d="M7.5 4.5h13v19h-13z"/><path d="M11 10h6M11 14h6M11 18h6"/>'),
+    'nav-chart': S('<rect x="4.5" y="5.5" width="19" height="17" rx="4"/><path d="M8 17l4-5 3 3 5-6"/>'),
+    'nav-trade': S('<path d="M5 9h15l-3.5-3.5M23 19H8l3.5 3.5"/>'),
+    compass: S('<circle cx="14" cy="14" r="9.5"/><path d="M17.5 10.5l-2 5-5 2 2-5z"/>'),
+    'arrow-left': S('<path d="M22 14H6M12 8l-6 6 6 6"/>'),
+    info: S('<circle cx="14" cy="14" r="9.5"/><path d="M14 12.5v6.5M14 9v.5"/>'),
+    gauge: S('<path d="M5.5 19a9 9 0 1117 0"/><path d="M14 18l4-6"/><circle cx="14" cy="18" r="1.2" fill="currentColor"/>'),
+    bulb: S('<path d="M10.5 19.5h7M11.5 22.5h5M14 4.5a6.5 6.5 0 00-4 11.6V18h8v-1.9a6.5 6.5 0 00-4-11.6z"/>'),
+    'hub-layout': S('<rect x="6.5" y="6.5" width="15" height="15" rx="1.5"/>'),
+    'hub-manage': S('<rect x="5.5" y="5.5" width="14" height="14" rx="2"/><path d="M8.5 15l3-3 2 2 3-3.5"/><circle cx="20" cy="20" r="3"/><path d="M20 15.8v1.2M20 23v1.2M15.8 20h1.2M23 20h1.2"/>'),
+    'hub-settings': S('<path d="M14 4.5l8.2 4.75v9.5L14 23.5l-8.2-4.75v-9.5z"/><circle cx="14" cy="14" r="3"/>'),
+    'hub-new': S('<rect x="5.5" y="6.5" width="14" height="14" rx="2"/><path d="M8.5 16l3-3 2 2 3-3.5M22 17v6M19 20h6"/>'),
+    'hub-save': S('<path d="M9 21H8a4.5 4.5 0 01-.4-9 6 6 0 0111.6-1.6A4.5 4.5 0 0120 21h-1"/><path d="M14 23v-8M11 18l3-3 3 3"/>'),
+    'hub-open': S('<path d="M5.5 8.5h6l2 2h9v11h-17z"/>'),
+    'hub-templates': S('<rect x="6" y="6" width="6.5" height="6.5" rx="1.5"/><rect x="15.5" y="6" width="6.5" height="6.5" rx="1.5"/><rect x="6" y="15.5" width="6.5" height="6.5" rx="1.5"/><rect x="15.5" y="15.5" width="6.5" height="6.5" rx="1.5"/>'),
+    'hub-indicators': S('<path d="M5 22.5h18"/><path d="M7.5 20v-3M11 20v-5M14.5 20v-4M18 20v-7M21.5 20v-9"/><path d="M6 13l4-4 4 3 7-6"/>'),
+    'hub-replay': S('<path d="M14 8l-7 6 7 6zM22 8l-7 6 7 6z"/>'),
+    'hub-pine': S('<path d="M14 5l9 16H5z"/><path d="M9.5 17l3-3 2 2 3-3"/>'),
+
     // chart types
     'ct-bars': S('<path d="M9 6v16M9 9H6M9 18h3M19 8v14M19 11h-3M19 19h3"/>'),
     'ct-candles': S('<path d="M10 5v4M10 19v4M18 7v3M18 20v3"/><rect x="7.5" y="9" width="5" height="10" fill="currentColor"/><rect x="15.5" y="10" width="5" height="10"/>'),
