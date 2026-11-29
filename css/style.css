@@ -591,3 +591,80 @@ kbd { font-family: inherit; font-size: 12px; background: var(--tag-bg); border: 
 /* data-source filter in symbol search */
 .search-tabs .src-filter { margin-left: auto; padding: 4px 8px; border-radius: 16px; font-size: 13px; background: var(--tag-bg); border-color: transparent; }
 .sr-row .ex { width: 64px; }
+
+/* =====================================================================
+   Mobile v2 — TradingView app style: chart first, minimal chrome
+   ===================================================================== */
+.fav-ivs { display: flex; align-items: center; }
+.fav-ivs button { height: 38px; min-width: 30px; padding: 0 6px; border-radius: 4px; font-size: 14px; color: var(--text); }
+.fav-ivs button:hover { background: var(--hover); }
+.fav-ivs button.on { color: var(--blue); }
+.iv-sheet { padding: 4px 0 8px; }
+.iv-sheet .iv-title { font-size: 11px; color: var(--muted); padding: 10px 16px 6px; letter-spacing: .4px; text-transform: uppercase; }
+.iv-sheet .iv-favs { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 14px 6px; }
+.iv-sheet .iv-favs button { padding: 7px 12px; border-radius: 16px; background: var(--tag-bg); font-size: 14px; }
+.iv-sheet .iv-favs button.on { background: var(--pill-bg); color: var(--pill-text); }
+.iv-sheet .iv-row { display: flex; align-items: center; height: 40px; padding: 0 8px 0 16px; cursor: pointer; }
+.iv-sheet .iv-row:hover { background: var(--hover); }
+.iv-sheet .iv-row.on { color: var(--blue); }
+.iv-sheet .iv-row .star { margin-left: auto; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; border-radius: 4px; }
+.iv-sheet .iv-row .star svg { width: 20px; height: 20px; }
+
+@media (max-width: 768px) {
+  #app { padding-top: env(safe-area-inset-top); }
+  .topbar, .bottombar, .draw-toggle, #btn-draw-toggle { display: none !important; }
+
+  /* minimal header on the chart */
+  .m-head { position: absolute; left: 10px; top: 6px; z-index: 6; align-items: center; gap: 8px; flex-wrap: wrap; max-width: calc(100% - 90px); pointer-events: none; }
+  .m-head > * { pointer-events: auto; }
+  .m-title { font-size: 20px; font-weight: 600; color: var(--text); padding: 0; letter-spacing: -.2px; }
+  .m-pill { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: 11px; background: var(--tag-bg); font-size: 11px; color: var(--text2); }
+  .m-pill i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+  .m-pill.open i { background: #22ab94; }
+  .m-exch { font-size: 12px; color: var(--muted); }
+  .m-ohlc { flex-basis: 100%; display: none; gap: 0 8px; flex-wrap: wrap; font-size: 11px; color: var(--text2); }
+  .m-ohlc b { font-weight: 400; }
+  #app.xhair .m-ohlc { display: flex; }
+  .legend { top: 38px; left: 8px; }
+  #app.xhair .legend { top: 56px; }
+  .legend .lg-title, .legend .lg-trade, .legend .lg-collapse { display: none !important; }
+  .lefttools { bottom: 0; }
+  .brand-mark { display: none !important; }
+  .draw-toolbar { top: 40px !important; }
+  .replay-bar { bottom: 8px; }
+
+  /* dark chart toolbar (symbol wheel, interval wheel, tools) */
+  .m-chartbar { height: 54px; flex: 0 0 54px; background: #131722; color: #f0f3fa; align-items: center; padding: 0 4px 0 12px; gap: 2px; z-index: 44; }
+  .m-chartbar button { width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; color: #f0f3fa; border-radius: 6px; }
+  .m-chartbar button:active { background: rgba(255,255,255,.08); }
+  .m-chartbar button.on { color: #2962ff; }
+  .m-chartbar .vsep { width: 1px; height: 28px; background: rgba(255,255,255,.18); margin: 0 2px; }
+  .wheel { position: relative; height: 54px; display: flex; flex-direction: column; justify-content: center; overflow: hidden; cursor: pointer; touch-action: none; user-select: none; padding-right: 14px; }
+  .wheel .w-cur { font-size: 20px; font-weight: 700; line-height: 24px; white-space: nowrap; transition: transform .15s; }
+  .wheel .w-prev, .wheel .w-next { font-size: 12px; font-weight: 600; line-height: 14px; height: 14px; color: rgba(240,243,250,.35); white-space: nowrap; overflow: hidden; }
+  .wheel.iv { min-width: 70px; padding-left: 10px; }
+  .wheel.bump-up .w-cur { transform: translateY(-6px); }
+  .wheel.bump-down .w-cur { transform: translateY(6px); }
+  #m-sym-wheel { max-width: 150px; }
+
+  /* dark tab bar */
+  .mobile-nav { background: #131722; border-top: 1px solid #2a2e39; }
+  .mobile-nav button { color: #9598a1; position: relative; }
+  .mobile-nav button.active { color: #f0f3fa; }
+  .mobile-nav button.active span { background: rgba(255,255,255,.12); border-radius: 8px; }
+  .mobile-nav .badge { top: 6px; right: calc(50% - 18px); }
+
+  /* full-screen panels cover the chart bar */
+  .rightpanel, .bottom-panel { top: env(safe-area-inset-top) !important; bottom: calc(58px + env(safe-area-inset-bottom)) !important; }
+  #toasts { bottom: 124px; }
+
+  /* favourite drawing tools: dark floating vertical strip (like TradingView) */
+  .fav-bar { display: flex !important; flex-direction: column; top: 120px; left: 8px; right: auto; padding: 4px 3px 6px; gap: 2px; background: #1e222d; border-color: #2a2e39; border-radius: 10px; box-shadow: 0 4px 16px rgba(0,0,0,.35); }
+  .fav-bar button { width: 42px; height: 42px; color: #f0f3fa; }
+  .fav-bar button.active { background: #2962ff; color: #fff; }
+  .fav-bar .dt-grip { color: #787b86; height: 18px; display: flex; align-items: center; justify-content: center; touch-action: none; transform: rotate(90deg); }
+  #app.draw-open .fav-bar { display: none !important; }
+}
+
+@media (max-width: 1500px) and (min-width: 769px) { #btn-alert .lbl, #btn-replay .lbl { display: none; } }
+#top-interval svg { width: 22px; height: 22px; display: block; }

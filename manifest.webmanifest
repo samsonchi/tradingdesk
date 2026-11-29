@@ -1,0 +1,23 @@
+{
+  "name": "tradingdesk",
+  "short_name": "tradingdesk",
+  "description": "Live charts, 84 drawing tools, indicators, alerts and paper trading for forex, crypto and synthetic indices.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone"],
+  "orientation": "any",
+  "background_color": "#131722",
+  "theme_color": "#131722",
+  "categories": ["finance", "productivity"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "BTCUSDT (Binance)", "url": "/?symbol=BINANCE:BTCUSDT&interval=15", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "EURUSD", "url": "/?symbol=frxEURUSD&interval=60", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}

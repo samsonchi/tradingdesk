@@ -2,9 +2,18 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#131722" media="(prefers-color-scheme: dark)" />
+  <meta name="description" content="tradingdesk — live charts, drawing tools, indicators and alerts for forex, crypto and synthetic indices." />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="tradingdesk" />
   <title>tradingdesk</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23131722'/%3E%3Cpath d='M7 21l6-7 5 4 7-9' stroke='%2300c2a8' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="stylesheet" href="css/style.css" />
 </head>
 <body>
@@ -17,6 +26,7 @@
     </button>
     <button class="tb-btn icon" id="btn-compare" title="Compare or Add Symbol"><span data-i="plus-circle"></span></button>
     <div class="sep"></div>
+    <div class="fav-ivs" id="fav-ivs"></div>
     <button class="tb-btn" id="btn-interval" title="Interval"><span id="top-interval">D</span></button>
     <div class="sep"></div>
     <button class="tb-btn icon" id="btn-charttype" title="Chart type"><span id="top-charttype" data-i="ct-candles"></span></button>
@@ -59,6 +69,12 @@
         <div id="chart-host"></div>
         <button class="draw-toggle m-only" id="btn-draw-toggle" title="Drawing tools"><span data-i="edit"></span></button>
 
+        <div class="m-head m-only" id="m-head">
+          <button class="m-title" id="m-title"><b id="m-code">—</b></button>
+          <span class="m-pill" id="m-pill"><i></i><span></span></span>
+          <span class="m-exch" id="m-exch"></span>
+          <div class="m-ohlc" id="m-ohlc"></div>
+        </div>
         <div class="legend" id="legend">
           <div class="lg-row lg-title">
             <span class="lg-ico" id="lg-ico"></span>
@@ -150,12 +166,22 @@
     </nav>
   </main>
 
+  <div class="m-chartbar m-only" id="m-chartbar">
+    <div class="wheel" id="m-sym-wheel" title="Swipe to change symbol, tap to search"><span class="w-prev"></span><b class="w-cur"></b><span class="w-next"></span></div>
+    <div class="wheel iv" id="m-iv-wheel" title="Swipe for favorite intervals, tap for all"><span class="w-prev"></span><b class="w-cur"></b><span class="w-next"></span></div>
+    <div class="spacer"></div>
+    <button id="m-draw" title="Drawing tools"><span data-i="edit"></span></button>
+    <button id="m-ind" title="Indicators"><span data-i="indicators"></span></button>
+    <button id="m-chart-more" title="More"><span data-i="dots"></span></button>
+    <i class="vsep"></i>
+    <button id="m-undo" title="Undo"><span data-i="undo"></span></button>
+  </div>
   <nav class="mobile-nav m-only" id="mobile-nav">
     <button data-tab="watchlist"><span data-i="watchlist"></span><b>Watchlist</b></button>
-    <button data-tab="chart" class="active"><span data-i="ct-candles"></span><b>Chart</b></button>
+    <button data-tab="chart" class="active"><span data-i="ct-line"></span><b>Chart</b></button>
     <button data-tab="hotlist"><span data-i="fire"></span><b>Explore</b></button>
-    <button data-tab="alerts"><span data-i="alarm"></span><b>Alerts</b></button>
     <button data-tab="trade"><span data-i="trade"></span><b>Trade</b></button>
+    <button data-tab="menu"><span data-i="menu"></span><b>Menu</b><i class="badge hidden" id="m-menu-badge"></i></button>
   </nav>
 
   <div id="overlay-root"></div>

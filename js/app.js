@@ -76,7 +76,7 @@
     alerts: [], alertLog: [], positions: [], orders: [], balance: 100000, orderQty: 1000,
     settings: { upColor: '#089981', downColor: '#F23645', grid: true, watermark: false, brand: true, scaleMode: 0, autoScale: true, crosshair: 'cross', showBidAsk: true },
     rightPanel: 'watchlist', rightOpen: true, bottomOpen: false, bottomTab: 'trading', layoutName: 'Unnamed', toolMemory: {}, magnet: 'off',
-    toolDefaults: {}, drawHistory: {}, favTools: ['trend', 'hline', 'fib', 'rect', 'longpos', 'text'], favBar: { show: false, x: null, y: null }, lastTool: 'cursor', cursorMode: 'cross', drawFlags: { stay: false, lock: false, hide: false }, hideInd: false, hidePos: false,
+    toolDefaults: {}, drawHistory: {}, favIntervals: ['1', '5', '15', '60', '240', 'D'], mFavBar: { show: true, x: null, y: null }, favTools: ['trend', 'hline', 'fib', 'rect', 'longpos', 'text'], favBar: { show: false, x: null, y: null }, lastTool: 'cursor', cursorMode: 'cross', drawFlags: { stay: false, lock: false, hide: false }, hideInd: false, hidePos: false,
   };
 
   const STORE_KEY = 'tradingdesk.v1';
@@ -88,6 +88,8 @@
         if (typeof st.magnet === 'boolean') st.magnet = st.magnet ? 'strong' : 'off';
         st.drawFlags = { ...DEFAULT_STATE.drawFlags, ...(st.drawFlags || {}) };
         st.favBar = { ...DEFAULT_STATE.favBar, ...(st.favBar || {}) };
+        st.mFavBar = { ...DEFAULT_STATE.mFavBar, ...(st.mFavBar || {}) };
+        if (!Array.isArray(st.favIntervals)) st.favIntervals = DEFAULT_STATE.favIntervals.slice();
         for (const list of Object.values(st.drawings || {})) for (const d of list) {
           if ((d.type === 'emoji' || d.type === 'text') && d.fontSize == null) d.fontSize = d.width || (d.type === 'emoji' ? 28 : 14);
           if ((d.type === 'rect' || d.type === 'ellipse') && d.fill && !d.bg) { d.bg = d.color; d.bgAlpha = 0.15; }
@@ -258,6 +260,10 @@
       TD.hydrateIcons();
       this.sources = [TD.Sources.BinanceSource(), TD.Sources.DerivSource(this.api)];
       if (window.innerWidth < 980) { this.state.rightOpen = false; this.state.bottomOpen = false; }
+      // link parameters (?symbol=…&interval=…) win over the saved layout — applied before the chart is built
+      const qp = new URLSearchParams(location.search);
+      if (qp.get('symbol')) this.state.symbol = qp.get('symbol');
+      if (qp.get('interval') && IVMAP[qp.get('interval')]) this.state.interval = qp.get('interval');
       this.chartHost = $('#chart-host');
       this.applyTheme(false);
       this.createChart();
@@ -278,6 +284,7 @@
       this.updateTopbar();
       this.startClock();
       this.startCountdown();
+      this.setupPWA();
 
       this.api.onStatus((s) => {
         const dot = $('#conn-dot'), txt = $('#conn-text');
@@ -285,10 +292,8 @@
         txt.textContent = s === 'open' ? 'Deriv live' : s === 'closed' ? 'Reconnecting…' : 'Connecting…';
       });
 
-      const qp = new URLSearchParams(location.search);
-      if (qp.get('symbol')) this.state.symbol = qp.get('symbol');
-      if (qp.get('interval') && IVMAP[qp.get('interval')]) this.state.interval = qp.get('interval');
-      this.loadSymbols().then(() => {
+      const ready = this.loadSymbolsBySource();
+      (ready[this.src().id] || Promise.resolve()).then(() => {
         if (!this.symbols.has(this.state.symbol) && this.loadedSources.has(this.src().id)) this.state.symbol = DEFAULT_STATE.symbol;
         this.loadSymbol(this.state.symbol, true);
         this.syncTickSubs();
@@ -319,9 +324,10 @@
     src(sym = this.state.symbol) { return this.sources.find((x) => x.owns(sym)) || this.sources[this.sources.length - 1]; },
     exch(sym = this.state.symbol) { return this.meta(sym).exchange || this.src(sym).exchange; },
 
-    async loadSymbols() {
+    // returns a promise per source so the chart can start as soon as *its* source is ready
+    loadSymbolsBySource() {
       this.loadedSources = this.loadedSources || new Set();
-      await Promise.all(this.sources.map(async (src) => {
+      return Object.fromEntries(this.sources.map((src) => [src.id, (async () => {
         try {
           const list = await src.symbols();
           for (const m of list) this.symbols.set(m.symbol, m);
@@ -329,9 +335,10 @@
         } catch (e) {
           toast(`Could not load ${src.name} symbols: ${esc(e.message || e.code || 'network error')}`, 'err', 5000);
         }
-      }));
-      if (this.mainSeries) { this.updateLegendHeader(); this.renderRightPanel(); }
+        if (this.mainSeries) { this.updateLegendHeader(); this.renderRightPanel(); this.updateMobileBar(); }
+      })()]));
     },
+    async loadSymbols() { await Promise.all(Object.values(this.loadSymbolsBySource())); },
 
     meta(sym = this.state.symbol) {
       return this.symbols.get(sym) || { symbol: sym, name: shortCode(sym), market: String(sym).startsWith('BINANCE:') ? 'cryptocurrency' : '', submarket: '', pip: 0.01, decimals: 2, open: String(sym).startsWith('BINANCE:'), exchange: this.sources ? this.src(sym).exchange : 'Deriv' };
@@ -911,6 +918,8 @@
     },
 
     onCrosshair(p) {
+      const xh = !!(p && p.point && p.logical != null);
+      if (xh !== this._xh) { this._xh = xh; $('#app').classList.toggle('xhair', xh); }
       if (this.replay.selecting) this.moveReplayLine(p.point ? p.point.x : null);
       if (!p || p.logical == null || !p.point) {
         this.crosshairIdx = null; this.updateLegend(); this.updateIndicatorValues(); return;
@@ -919,6 +928,7 @@
       this.crosshairIdx = idx >= 0 && idx < this.displayBars.length ? idx : null;
       this.updateLegend(this.crosshairIdx);
       this.updateIndicatorValues(this.crosshairIdx);
+      if (this.mobile) $('#m-ohlc').innerHTML = $('#lg-ohlc').innerHTML;
     },
 
     onChartClick(p) {
@@ -1040,8 +1050,13 @@
 
     /* ---------- topbar ---------- */
     updateTopbar() {
+      this.renderFavIntervals();
+      this.updateMobileBar();
       $('#top-symbol').textContent = shortCode(this.state.symbol);
-      $('#top-interval').textContent = this.iv().short;
+      // like TradingView: if the current interval is a favourite it is highlighted in the quick list and the dropdown shows ▾
+      const isFav = this.favIntervals().includes(this.state.interval);
+      $('#top-interval').innerHTML = isFav ? TD.ICONS['chev-down'] : esc(this.iv().short);
+      $('#btn-interval').classList.toggle('icon', isFav);
       const ct = $('#top-charttype');
       ct.dataset.i = 'ct-' + this.state.chartType; delete ct.dataset.iDone; TD.hydrateIcons($('#btn-charttype'));
       $('#layout-name').textContent = this.state.layoutName;
@@ -1103,6 +1118,7 @@
         { label: 'Chart settings…', icon: 'gear', onClick: () => this.openSettings() },
         { label: 'Keyboard shortcuts', icon: 'help', key: '?', onClick: () => this.openHelp() },
         { sep: true },
+        { label: 'Install app', icon: 'plus-circle', onClick: () => this.installApp() },
         { label: 'About tradingdesk', icon: 'flag', onClick: () => this.openAbout() },
       ], { width: 260 });
       $('#lg-sell').onclick = () => this.placeOrder('sell');
@@ -1110,15 +1126,55 @@
       $('#lg-collapse').onclick = () => { $('#legend').classList.toggle('inds-collapsed'); $('#lg-collapse').classList.toggle('collapsed'); };
     },
 
-    openIntervalMenu(anchor) {
-      const items = [];
-      let g = null;
-      for (const iv of INTERVALS) {
-        if (iv.group !== g) { g = iv.group; items.push({ title: g }); }
-        items.push({ label: iv.label, active: iv.id === this.state.interval, onClick: () => this.setInterval(iv.id) });
-      }
-      openMenu(anchor, items, { width: 200 });
+    favIntervals() {
+      const order = INTERVALS.map((i) => i.id);
+      return this.state.favIntervals.filter((id) => IVMAP[id]).sort((x, y) => order.indexOf(x) - order.indexOf(y));
     },
+    toggleFavInterval(id) {
+      const f = this.state.favIntervals, i = f.indexOf(id);
+      if (i >= 0) f.splice(i, 1); else f.push(id);
+      this.renderFavIntervals(); this.updateMobileBar(); this.saveState();
+    },
+    renderFavIntervals() {
+      const box = $('#fav-ivs');
+      if (!box) return;
+      box.innerHTML = '';
+      this.favIntervals().forEach((id) => {
+        const iv = IVMAP[id];
+        const b = h(`<button class="${id === this.state.interval ? 'on' : ''}" title="${esc(iv.label)}">${esc(iv.short)}</button>`);
+        b.onclick = () => this.setInterval(id);
+        box.appendChild(b);
+      });
+    },
+    // interval list with ★ favourites (desktop dropdown and mobile bottom sheet)
+    openIntervalMenu(anchor) {
+      const el = h('<div class="iv-sheet"></div>');
+      const draw = () => {
+        el.innerHTML = '';
+        const favs = this.favIntervals();
+        if (favs.length) {
+          el.appendChild(h('<div class="iv-title">Favorites</div>'));
+          const row = h('<div class="iv-favs"></div>');
+          favs.forEach((id) => { const b = h(`<button class="${id === this.state.interval ? 'on' : ''}">${esc(IVMAP[id].short)}</button>`); b.onclick = () => { closeMenus(); this.setInterval(id); }; row.appendChild(b); });
+          el.appendChild(row);
+        }
+        let g = null;
+        for (const iv of INTERVALS) {
+          if (iv.group !== g) { g = iv.group; el.appendChild(h(`<div class="iv-title">${esc(g)}</div>`)); }
+          const fav = this.state.favIntervals.includes(iv.id);
+          const r = h(`<div class="iv-row ${iv.id === this.state.interval ? 'on' : ''}"><span>${esc(iv.label)}</span><span class="star" title="${fav ? 'Remove from favorites' : 'Add to favorites'}"><span data-i="${fav ? 'star-on' : 'star-off'}"></span></span></div>`);
+          r.onclick = (e) => {
+            if (e.target.closest('.star')) { e.stopPropagation(); this.toggleFavInterval(iv.id); draw(); return; }
+            closeMenus(); this.setInterval(iv.id);
+          };
+          el.appendChild(r);
+        }
+        TD.hydrateIcons(el);
+      };
+      draw();
+      openMenu(anchor, [{ el }], { width: 240 });
+    },
+
 
     openIntervalInput(first) {
       const body = h(`<div class="modal-body"><input id="iv-in" style="width:100%;font-size:22px;text-align:center" value="${esc(first)}"/><div style="margin-top:8px;color:var(--muted);font-size:12px;text-align:center">e.g. 1, 5, 15, 60, 240, 1D, 1W, 1M, 1T</div></div>`);
@@ -1440,7 +1496,7 @@
       nav.appendChild(h('<div class="lt-sep"></div>'));
       toggle('trash', 'trash', 'Remove objects', (b) => this.openFlyoutList(b, 'Remove', this.removeItems()), (b) => this.openFlyoutList(b, 'Remove', this.removeItems()));
       nav.appendChild(h('<div class="lt-spacer"></div>'));
-      toggle('favbar', 'star', 'Show Favorite Drawing Tools Toolbar', () => { this.state.favBar.show = !this.state.favBar.show; this.renderFavBar(); this.updateToggleButtons(); this.saveState(); });
+      toggle('favbar', 'star', 'Show Favorite Drawing Tools Toolbar', () => { const c = this.mobile ? this.state.mFavBar : this.state.favBar; c.show = !c.show; this.renderFavBar(); this.updateToggleButtons(); this.saveState(); });
       TD.hydrateIcons(nav);
 
       this.setCursorMode(this.cursorMode, false);
@@ -1489,7 +1545,7 @@
       if (b.stay) b.stay.classList.toggle('active', d.stayInDrawing);
       if (b.lock) { b.lock.classList.toggle('active', d.locked); this.setGroupIcon(b.lock, d.locked ? 'lock' : 'unlock'); b.lock.title = d.locked ? 'Unlock All Drawings' : 'Lock All Drawings'; }
       if (b.hide) { const any = d.hidden || this.state.hideInd || this.state.hidePos; b.hide.classList.toggle('active', any); this.setGroupIcon(b.hide, any ? 'eye-off' : 'hide-draw'); b.hide.title = 'Hide objects'; }
-      if (b.favbar) { b.favbar.classList.toggle('active', !!this.state.favBar.show); this.setGroupIcon(b.favbar, this.state.favBar.show ? 'star-on' : 'star'); b.favbar.title = 'Favorite Drawing Tools Toolbar'; }
+      if (b.favbar) { const fs = (this.mobile ? this.state.mFavBar : this.state.favBar).show; b.favbar.classList.toggle('active', !!fs); this.setGroupIcon(b.favbar, fs ? 'star-on' : 'star'); b.favbar.title = 'Favorite Drawing Tools Toolbar'; }
     },
 
     placeFlyout(f, btn) {
@@ -1550,13 +1606,14 @@
     toggleFavorite(id) {
       const favs = this.state.favTools;
       const i = favs.indexOf(id);
-      if (i >= 0) favs.splice(i, 1); else { favs.push(id); if (!this.state.favBar.show) { this.state.favBar.show = true; } }
+      if (i >= 0) favs.splice(i, 1); else { favs.push(id); (this.mobile ? this.state.mFavBar : this.state.favBar).show = true; }
       this.renderFavBar(); this.updateToggleButtons(); this.saveState();
     },
 
     renderFavBar() {
       let bar = $('#fav-bar');
-      if (!this.state.favBar.show || !this.state.favTools.length) { if (bar) bar.remove(); return; }
+      const cfg = this.mobile ? this.state.mFavBar : this.state.favBar;
+      if (!cfg.show || !this.state.favTools.length) { if (bar) bar.remove(); return; }
       if (!bar) { bar = h('<div class="fav-bar" id="fav-bar"></div>'); $('#chart-wrap').appendChild(bar); }
       bar.innerHTML = '<span class="dt-grip" data-i="grip" title="Drag"></span>';
       this.state.favTools.forEach((id) => {
@@ -1567,14 +1624,20 @@
         bar.appendChild(b);
       });
       TD.hydrateIcons(bar);
-      const pos = this.state.favBar;
-      if (pos.x != null) { bar.style.left = pos.x + 'px'; bar.style.top = pos.y + 'px'; bar.style.transform = 'none'; }
-      bar.querySelector('.dt-grip').onmousedown = (e) => {
-        e.preventDefault();
+      const pos = cfg;
+      bar.style.left = bar.style.top = bar.style.transform = '';
+      if (pos.x != null) { bar.style.left = pos.x + 'px'; bar.style.top = pos.y + 'px'; bar.style.right = 'auto'; bar.style.transform = 'none'; }
+      // drag by the grip — works with mouse and touch (pointer events)
+      const grip = bar.querySelector('.dt-grip');
+      grip.onpointerdown = (e) => {
+        e.preventDefault(); e.stopPropagation();
+        grip.setPointerCapture(e.pointerId);
         const r = bar.getBoundingClientRect(), pr = bar.parentElement.getBoundingClientRect(), ox = e.clientX - r.left, oy = e.clientY - r.top;
-        const mv = (ev) => { pos.x = Math.max(0, ev.clientX - pr.left - ox); pos.y = Math.max(0, ev.clientY - pr.top - oy); bar.style.transform = 'none'; bar.style.left = pos.x + 'px'; bar.style.top = pos.y + 'px'; };
-        const up = () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); this.saveState(); };
-        window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up);
+        grip.onpointermove = (ev) => {
+          pos.x = Math.max(0, Math.min(pr.width - r.width, ev.clientX - pr.left - ox)); pos.y = Math.max(0, Math.min(pr.height - r.height, ev.clientY - pr.top - oy));
+          bar.style.transform = 'none'; bar.style.right = 'auto'; bar.style.left = pos.x + 'px'; bar.style.top = pos.y + 'px';
+        };
+        grip.onpointerup = () => { grip.onpointermove = null; this.saveState(); };
       };
     },
 
@@ -2058,9 +2121,30 @@
 
     onQuote(sym, q, prevPrice) {
       this.updateWatchRow(sym, q, prevPrice);
-      if (sym === this.state.symbol) { this.updateQuoteLegend(); this.updateDetailsLive(); }
+      if (sym === this.state.symbol) { this.updateQuoteLegend(); this.updateDetailsLive(); if (this.mobile && q.closed !== this._lastClosed) { this._lastClosed = q.closed; this.updateMobileBar(); } }
       if (prevPrice != null) this.checkAlerts(sym, prevPrice, q.last);
       if (this.state.positions.some((p) => p.symbol === sym)) { this.checkStops(sym, q); this.updatePositionsLive(); if (sym === this.state.symbol) this.updatePositionLines(); }
+    },
+
+    /* ---------- PWA (installable app on desktop and mobile) ---------- */
+    setupPWA() {
+      if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+        navigator.serviceWorker.register('sw.js').catch(() => {});
+      }
+      window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); this.installPrompt = e; });
+      window.addEventListener('appinstalled', () => { this.installPrompt = null; toast('tradingdesk installed'); });
+    },
+    isIOS() { return /iphone|ipad|ipod/i.test(navigator.userAgent) && !window.navigator.standalone; },
+    async installApp() {
+      if (this.installPrompt) {
+        this.installPrompt.prompt();
+        try { await this.installPrompt.userChoice; } catch { /* */ }
+        this.installPrompt = null;
+      } else if (this.isIOS()) {
+        openModal({ title: 'Install tradingdesk', size: 'sm', body: '<p style="line-height:1.6;margin-top:0">On iPhone / iPad: tap the <b>Share</b> button in Safari, then <b>Add to Home Screen</b>.</p>' });
+      } else {
+        toast('Use your browser menu → "Install app" / "Add to Home screen"', '', 4000);
+      }
     },
 
     /* ---------- mobile ---------- */
@@ -2077,11 +2161,14 @@
           this.renderRightPanel();
         }
         this.updateMobileNav();
+        if (was !== this.mobile && this.drawings) this.renderFavBar();
+        this.updateMobileBar();
         setTimeout(() => this.positionPaneLegends(), 60);
       };
       mq.addEventListener ? mq.addEventListener('change', apply) : mq.addListener(apply);
       apply();
       $$('#mobile-nav button').forEach((b) => (b.onclick = () => this.setMobileTab(b.dataset.tab)));
+      this.bindMobileChartBar();
       $('#btn-draw-toggle').onclick = () => {
         this.state.mDrawOpen = !this.state.mDrawOpen;
         $('#app').classList.toggle('draw-open', this.state.mDrawOpen);
@@ -2108,6 +2195,7 @@
     },
 
     setMobileTab(tab) {
+      if (tab === 'menu') { this.openMobileMenu(); return; }
       if (tab === 'chart') { this.state.rightOpen = false; this.state.bottomOpen = false; }
       else if (tab === 'trade') { this.state.rightOpen = false; this.state.bottomOpen = true; }
       else { this.state.rightPanel = tab; this.state.rightOpen = true; this.state.bottomOpen = false; }
@@ -2122,8 +2210,111 @@
     updateMobileNav() {
       const nav = $('#mobile-nav');
       if (!nav) return;
-      const active = this.state.bottomOpen ? 'trade' : this.state.rightOpen ? this.state.rightPanel : 'chart';
+      const active = this.state.bottomOpen ? 'trade' : this.state.rightOpen ? (['watchlist', 'hotlist'].includes(this.state.rightPanel) ? this.state.rightPanel : 'menu') : 'chart';
       $$('button', nav).forEach((b) => b.classList.toggle('active', b.dataset.tab === active));
+    },
+
+    // symbols the symbol wheel cycles through: the watchlist (or the default list)
+    wheelSymbols() {
+      const w = this.state.watchlist.filter((x) => typeof x === 'string');
+      return w.length ? w : DEFAULT_STATE.watchlist.filter((x) => typeof x === 'string');
+    },
+    updateMobileBar() {
+      if (!$('#m-chartbar')) return;
+      const sym = this.state.symbol, m = this.meta(sym), q = this.quotes.get(sym);
+      $('#m-code').textContent = shortCode(sym);
+      const open = m.open && !(q && q.closed);
+      const pill = $('#m-pill'); pill.classList.toggle('open', open); pill.querySelector('span').textContent = open ? 'Open' : 'Closed';
+      $('#m-exch').textContent = this.exch(sym);
+      const list = this.wheelSymbols(), i = list.indexOf(sym), n = list.length;
+      const sw = $('#m-sym-wheel');
+      sw.querySelector('.w-cur').textContent = shortCode(sym);
+      sw.querySelector('.w-prev').textContent = n ? shortCode(list[(i < 0 ? 0 : i - 1 + n) % n]) : '';
+      sw.querySelector('.w-next').textContent = n ? shortCode(list[(i < 0 ? 0 : i + 1) % n]) : '';
+      const favs = this.favIntervals(), j = favs.indexOf(this.state.interval), k = favs.length;
+      const iw = $('#m-iv-wheel');
+      iw.querySelector('.w-cur').textContent = this.iv().short === 'D' ? '1D' : this.iv().short;
+      iw.querySelector('.w-prev').textContent = k > 1 ? IVMAP[favs[(j < 0 ? 0 : j - 1 + k) % k]].short : '';
+      iw.querySelector('.w-next').textContent = k > 1 ? IVMAP[favs[(j < 0 ? 0 : j + 1) % k]].short : '';
+      $('#m-draw').classList.toggle('on', !!this.state.mDrawOpen);
+    },
+    // vertical swipe = step through the list, tap = open the full picker
+    makeWheel(el, step, tap) {
+      let y0 = null, x0 = null, moved = false;
+      el.addEventListener('pointerdown', (e) => { y0 = e.clientY; x0 = e.clientX; moved = false; el.setPointerCapture(e.pointerId); });
+      el.addEventListener('pointermove', (e) => {
+        if (y0 == null) return;
+        const dy = e.clientY - y0;
+        if (Math.abs(dy) > 22) {
+          moved = true; y0 = e.clientY;
+          const dir = dy < 0 ? 1 : -1;   // swipe up -> next
+          el.classList.add(dir > 0 ? 'bump-up' : 'bump-down'); setTimeout(() => el.classList.remove('bump-up', 'bump-down'), 150);
+          step(dir);
+        }
+      });
+      el.addEventListener('pointerup', (e) => {
+        if (y0 == null) return;
+        if (!moved && Math.abs(e.clientX - x0) < 10) {
+          const r = el.getBoundingClientRect(), rel = e.clientY - r.top;
+          if (rel < r.height * 0.28) step(-1); else if (rel > r.height * 0.72) step(1); else tap();
+        }
+        y0 = null;
+      });
+      el.addEventListener('pointercancel', () => { y0 = null; });
+      el.addEventListener('wheel', (e) => { e.preventDefault(); step(e.deltaY > 0 ? 1 : -1); }, { passive: false });
+    },
+    bindMobileChartBar() {
+      this.makeWheel($('#m-sym-wheel'), (dir) => {
+        const list = this.wheelSymbols(); if (!list.length) return;
+        const i = list.indexOf(this.state.symbol);
+        this.loadSymbol(list[((i < 0 ? -1 : i) + dir + list.length) % list.length]);
+      }, () => this.openSymbolSearch());
+      this.makeWheel($('#m-iv-wheel'), (dir) => {
+        const favs = this.favIntervals(); if (favs.length < 2) return;
+        const j = favs.indexOf(this.state.interval);
+        this.setInterval(favs[((j < 0 ? -1 : j) + dir + favs.length) % favs.length]);
+      }, () => this.openIntervalMenu($('#m-iv-wheel')));
+      $('#m-title').onclick = () => this.openSymbolSearch();
+      $('#m-draw').onclick = () => { $('#btn-draw-toggle').click(); this.updateMobileBar(); };
+      $('#m-ind').onclick = () => this.openIndicators();
+      $('#m-undo').onclick = () => this.drawings.undo();
+      $('#m-chart-more').onclick = (e) => openMenu(e.currentTarget, [
+        { title: 'Chart' },
+        { label: 'Chart type', icon: 'ct-' + this.state.chartType, onClick: () => openMenu($('#m-chart-more'), CHART_TYPES.map((t) => (t.sep ? { sep: true } : { label: t.name, icon: 'ct-' + t.id, active: this.state.chartType === t.id, onClick: () => this.setChartType(t.id) }))) },
+        { label: 'Create alert', icon: 'alarm', onClick: () => this.openAlertDialog() },
+        { label: 'Compare symbol', icon: 'plus-circle', onClick: () => this.openSymbolSearch({ mode: 'compare' }) },
+        { label: 'Indicator templates', icon: 'indicators', onClick: () => this.openTemplatesMenu($('#m-chart-more')) },
+        { label: this.replay.active || this.replay.selecting ? 'Exit bar replay' : 'Bar replay', icon: 'replay', onClick: () => (this.replay.active || this.replay.selecting ? this.exitReplay() : this.enterReplaySelect()) },
+        { label: 'Redo', icon: 'redo', onClick: () => this.drawings.redo() },
+        { sep: true },
+        { title: 'Range' },
+        { el: (() => { const r = h('<div class="iv-favs" style="padding:4px 14px 8px;display:flex;flex-wrap:wrap;gap:6px"></div>'); $$('#ranges .bb-btn').forEach((b) => { const c = h(`<button class="mini-btn">${b.textContent}</button>`); c.onclick = () => { closeMenus(); b.click(); }; r.appendChild(c); }); return r; })() },
+        { label: 'Go to date…', icon: 'calendar-goto', onClick: () => this.openGoTo() },
+        { label: 'Reset chart view', icon: 'replay', onClick: () => this.resetView() },
+        { label: `Scale: ${['Regular', 'Logarithmic', 'Percent'][this.state.settings.scaleMode]}`, icon: 'layout', onClick: () => { this.state.settings.scaleMode = (this.state.settings.scaleMode + 1) % 3; this.applyScale(); } },
+        { label: this.state.mFavBar.show ? 'Hide favorite tools' : 'Show favorite tools', icon: 'star', onClick: () => { this.state.mFavBar.show = !this.state.mFavBar.show; this.renderFavBar(); this.saveState(); } },
+        { label: 'Take snapshot', icon: 'camera', onClick: () => this.snapshot('download') },
+      ], { align: 'right' });
+    },
+    openMobileMenu() {
+      const anchor = $('#mobile-nav [data-tab=menu]');
+      $('#m-menu-badge').classList.add('hidden');
+      const goPanel = (p) => { this.state.rightPanel = p; this.state.rightOpen = true; this.state.bottomOpen = false; $('#bottom-panel').classList.add('collapsed'); this.renderRightPanel(); this.updateMobileNav(); this.saveState(); };
+      const items = [
+        { el: h(`<div style="display:flex;align-items:center;gap:8px;padding:8px 16px 10px;font-size:18px;font-weight:700"><span data-i="logo" style="color:var(--text)"></span>tradingdesk</div>`) },
+        { label: 'Alerts', icon: 'alarm', onClick: () => goPanel('alerts') },
+        { label: 'Notifications', icon: 'bell', onClick: () => goPanel('notifications') },
+        { label: 'Object tree', icon: 'layers', onClick: () => goPanel('objects') },
+        { label: 'Paper trading', icon: 'trade', onClick: () => this.setMobileTab('trade') },
+        { sep: true },
+        { label: this.state.theme === 'dark' ? 'Light theme' : 'Dark theme', icon: this.state.theme === 'dark' ? 'sun' : 'moon', onClick: () => $('#btn-theme').click() },
+        { label: 'Chart settings', icon: 'gear', onClick: () => this.openSettings() },
+        { label: 'Save layout', icon: 'watchlist', onClick: () => this.saveLayout() },
+        { label: 'Export / import layout', icon: 'external', onClick: () => openMenu(anchor, [{ label: 'Export layout (JSON)', icon: 'external', onClick: () => this.exportLayout() }, { label: 'Import layout (JSON)…', icon: 'plus', onClick: () => this.importLayout() }]) },
+      ];
+      if (this.installPrompt || this.isIOS()) items.push({ label: 'Install app', icon: 'plus-circle', onClick: () => this.installApp() });
+      items.push({ label: 'Fullscreen', icon: 'fullscreen', onClick: () => $('#btn-fullscreen').click() }, { label: 'About tradingdesk', icon: 'flag', onClick: () => this.openAbout() });
+      openMenu(anchor, items, { align: 'right' });
     },
 
     // on mobile, picking a symbol from a list jumps back to the chart (like the TradingView app)
@@ -2541,7 +2732,7 @@
     log(kind, title, text) {
       this.state.alertLog.push({ kind, title, text, time: Math.floor(Date.now() / 1000) });
       if (this.state.alertLog.length > 200) this.state.alertLog.shift();
-      if (!(this.state.rightOpen && this.state.rightPanel === 'notifications')) $('#notif-badge').classList.remove('hidden');
+      if (!(this.state.rightOpen && this.state.rightPanel === 'notifications')) { $('#notif-badge').classList.remove('hidden'); $('#m-menu-badge').classList.remove('hidden'); }
       else this.renderRightPanel();
       if (this.state.bottomOpen && this.state.bottomTab === 'alertlog') this.renderBottomPanel();
       this.saveState();
