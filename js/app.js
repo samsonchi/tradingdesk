@@ -473,6 +473,7 @@
     async loadSymbol(sym, initial = false) {
       if (!initial && sym === this.state.symbol && this.raw.length) return;
       this.state.symbol = sym;
+      this.state.recentSyms = [sym, ...(this.state.recentSyms || []).filter((x) => x !== sym)].slice(0, 15);
       if (this.drawings) { this.drawings.selectedId = null; this.drawings.hoverId = null; if (this.drawings.creating) this.drawings.cancelCreate(); }
       this.onSelectDrawing(null);
       this.createMainSeries();
@@ -2149,14 +2150,38 @@
       if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         navigator.serviceWorker.register('sw.js').catch(() => {});
       }
-      window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); this.installPrompt = e; });
-      window.addEventListener('appinstalled', () => { this.installPrompt = null; toast('tradingdesk installed'); });
+      window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); this.installPrompt = e; if (this.installWaiting) this.showInstallPop(); });
+      window.addEventListener('appinstalled', () => { this.installPrompt = null; localStorage.setItem('td.installed', '1'); $$('.install-pop').forEach((x) => x.remove()); toast('tradingdesk installed'); });
+      // already running as an installed app? never ask again
+      if (this.isStandalone()) { localStorage.setItem('td.installed', '1'); return; }
+      if (location.protocol === 'file:') return;
+      setTimeout(() => this.maybeShowInstall(), 2000);
+    },
+    isStandalone() { return window.matchMedia('(display-mode: standalone)').matches || window.matchMedia('(display-mode: window-controls-overlay)').matches || window.navigator.standalone === true; },
+    maybeShowInstall() {
+      if (localStorage.getItem('td.installed')) return;
+      const dismissed = +localStorage.getItem('td.installDismissed') || 0;
+      if (Date.now() - dismissed < 3 * 86400e3) return;               // "Not now" = ask again in 3 days
+      if (this.installPrompt || this.isIOS()) { this.showInstallPop(); return; }
+      // Chromium only fires beforeinstallprompt when the app is NOT installed — wait for it a little longer
+      if ('onbeforeinstallprompt' in window) { this.installWaiting = true; setTimeout(() => { this.installWaiting = false; }, 15000); }
+    },
+    showInstallPop() {
+      this.installWaiting = false;
+      if ($('.install-pop') || localStorage.getItem('td.installed')) return;
+      const ios = this.isIOS();
+      const pop = h(`<div class="install-pop" role="dialog"><img src="icons/icon-192.png" alt=""/>
+        <div class="tx"><b>Install tradingdesk</b><span>${ios ? 'Add it to your Home Screen for full-screen charts.' : 'Add it to your home screen — opens full screen, like an app.'}</span></div>
+        <div class="act"><button class="go">${ios ? 'How?' : 'Install'}</button><button class="no">Not now</button></div></div>`);
+      pop.querySelector('.go').onclick = async () => { pop.remove(); await this.installApp(); };
+      pop.querySelector('.no').onclick = () => { pop.remove(); localStorage.setItem('td.installDismissed', String(Date.now())); };
+      document.getElementById('app').appendChild(pop);
     },
     isIOS() { return /iphone|ipad|ipod/i.test(navigator.userAgent) && !window.navigator.standalone; },
     async installApp() {
       if (this.installPrompt) {
         this.installPrompt.prompt();
-        try { await this.installPrompt.userChoice; } catch { /* */ }
+        try { const r = await this.installPrompt.userChoice; if (r && r.outcome === 'accepted') localStorage.setItem('td.installed', '1'); else localStorage.setItem('td.installDismissed', String(Date.now())); } catch { /* */ }
         this.installPrompt = null;
       } else if (this.isIOS()) {
         openModal({ title: 'Install tradingdesk', size: 'sm', body: '<p style="line-height:1.6;margin-top:0">On iPhone / iPad: tap the <b>Share</b> button in Safari, then <b>Add to Home Screen</b>.</p>' });
@@ -2167,7 +2192,7 @@
 
     /* ---------- mobile ---------- */
     bindMobile() {
-      const mq = window.matchMedia('(max-width: 768px)');
+      const mq = window.matchMedia('(max-width: 768px), (max-height: 500px) and (pointer: coarse)');
       const apply = () => {
         const was = this.mobile;
         this.mobile = mq.matches;
@@ -2254,52 +2279,93 @@
       if (this.mobile) this.applyWatermark();
     },
 
-    /* swipe the symbol / interval: a floating picker list follows the finger, release to apply */
+    /* Smooth wheel picker: the list follows the finger continuously, keeps momentum on release,
+       then eases onto the nearest item. A plain tap opens the full pairs / timeframe sheet. */
     makeWheel(el, { items, current, render, commit, tap }) {
-      const pop = $('#m-wheel-pop');
-      let y0 = null, x0 = null, acc = 0, moved = false, idx = 0, list = [];
-      const show = () => {
-        pop.innerHTML = '';
-        for (let k = -3; k <= 3; k++) {
-          const j = idx + k;
-          if (j < 0 || j >= list.length) { pop.appendChild(h('<div class="it"></div>')); continue; }
-          pop.appendChild(h(`<div class="it ${k === 0 ? 'cur' : Math.abs(k) === 3 ? 'far' : ''}">${render(list[j])}</div>`));
-        }
+      const pop = $('#m-wheel-pop'), IH = 30, PX = 26;  // item height in the list / finger pixels per item
+      let st = null;
+      const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+      const build = () => {
+        pop.innerHTML = '<div class="fade t"></div><div class="lens"></div><div class="track"></div><div class="fade b"></div>';
+        st.track = pop.querySelector('.track');
+        st.rows = st.list.map((x) => { const r = h(`<div class="it">${render(x)}</div>`); st.track.appendChild(r); return r; });
         pop.classList.remove('hidden');
-        el.querySelector('.w-cur').innerHTML = esc(render(list[idx], true));
+      };
+      const paint = () => {
+        const c = pop.clientHeight / 2 - IH / 2;
+        st.track.style.transform = `translate3d(0, ${(c - st.pos * IH).toFixed(1)}px, 0)`;
+        st.rows.forEach((r, i) => {
+          const d = Math.abs(i - st.pos);
+          if (d > 4) { r.style.opacity = 0; return; }
+          r.style.opacity = Math.max(0.12, 1 - d * 0.3).toFixed(2);
+          r.style.transform = `scale(${(1 - Math.min(d, 3) * 0.05).toFixed(3)})`;
+          r.style.color = d < 0.5 ? '#fff' : 'rgba(255,255,255,.75)';
+        });
+        const idx = clamp(Math.round(st.pos), 0, st.list.length - 1);
+        if (idx !== st.shown) { st.shown = idx; el.querySelector('.w-cur').textContent = render(st.list[idx], true); if (navigator.vibrate) navigator.vibrate(3); }
+      };
+      const finish = () => {
+        const idx = clamp(Math.round(st.pos), 0, st.list.length - 1), pick = st.list[idx];
+        setTimeout(() => pop.classList.add('hidden'), 220);
+        const was = current(); st = null;
+        if (pick !== was) commit(pick); else this.updateMobileBar();
+      };
+      const snap = () => {
+        const from = st.pos, to = clamp(Math.round(st.pos), 0, st.list.length - 1), t0 = performance.now(), dur = 180;
+        const step = (now) => {
+          if (!st) return;
+          const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+          st.pos = from + (to - from) * e; paint();
+          if (k < 1) st.raf = requestAnimationFrame(step); else finish();
+        };
+        st.raf = requestAnimationFrame(step);
+      };
+      const glide = () => {
+        let last = performance.now();
+        const step = (now) => {
+          if (!st) return;
+          const dt = Math.min(40, now - last); last = now;
+          st.pos += st.vel * dt;
+          st.vel *= Math.pow(0.94, dt / 16);
+          const n = st.list.length - 1;
+          if (st.pos < -0.3 || st.pos > n + 0.3) { st.pos = clamp(st.pos, -0.3, n + 0.3); st.vel = 0; }
+          paint();
+          if (Math.abs(st.vel) > 0.0025) st.raf = requestAnimationFrame(step); else snap();
+        };
+        st.raf = requestAnimationFrame(step);
       };
       el.addEventListener('pointerdown', (e) => {
-        list = items(); idx = Math.max(0, list.indexOf(current()));
-        y0 = e.clientY; x0 = e.clientX; acc = 0; moved = false;
+        if (st && st.raf) cancelAnimationFrame(st.raf);
+        const list = items();
+        st = { list, pos: Math.max(0, list.indexOf(current())), y: e.clientY, x0: e.clientX, t: performance.now(), vel: 0, moved: false, dist: 0, shown: null };
         el.setPointerCapture(e.pointerId);
       });
       el.addEventListener('pointermove', (e) => {
-        if (y0 == null || !list.length) return;
-        acc += e.clientY - y0; y0 = e.clientY;
-        if (!moved && Math.abs(acc) > 8) moved = true;
-        while (Math.abs(acc) >= 24) {
-          const dir = acc < 0 ? 1 : -1; acc -= -dir * 24;          // swipe up -> next
-          idx = Math.max(0, Math.min(list.length - 1, idx + dir));
-          if (navigator.vibrate) navigator.vibrate(4);
-        }
-        if (moved) show();
+        if (!st || st.done) return;
+        const dy = e.clientY - st.y, now = performance.now(), dt = Math.max(1, now - st.t);
+        st.y = e.clientY; st.t = now; st.dist += Math.abs(dy);
+        if (!st.moved && st.dist > 6 && st.list.length) { st.moved = true; build(); }
+        if (!st.moved) return;
+        const n = st.list.length - 1;
+        let next = st.pos - dy / PX;
+        if (next < 0 || next > n) next = st.pos - dy / PX / 3;          // rubber-band past the ends
+        st.pos = clamp(next, -0.6, n + 0.6);
+        st.vel = st.vel * 0.6 + (-dy / PX / dt) * 0.4;                   // items per ms, smoothed
+        paint();
       });
-      const end = (e) => {
-        if (y0 == null) return;
-        y0 = null;
-        setTimeout(() => pop.classList.add('hidden'), 250);
-        if (moved) { if (list[idx] !== current()) commit(list[idx]); else this.updateMobileBar(); return; }
-        const r = el.getBoundingClientRect(), rel = e.clientY - r.top;
-        if (Math.abs(e.clientX - x0) < 10) {
-          if (rel < r.height * 0.25 && list.length) commit(list[(idx - 1 + list.length) % list.length]);
-          else if (rel > r.height * 0.75 && list.length) commit(list[(idx + 1) % list.length]);
-          else tap();
-        }
+      let tapOk = false;
+      const up = () => {
+        if (!st) return;
+        // a tap is handled by the 'click' that follows, so the sheet doesn't catch that click itself
+        if (!st.moved) { st = null; tapOk = true; return; }
+        st.done = true;
+        if (Math.abs(st.vel) > 0.004) glide(); else snap();
       };
-      el.addEventListener('pointerup', end);
-      el.addEventListener('pointercancel', () => { y0 = null; pop.classList.add('hidden'); this.updateMobileBar(); });
+      el.addEventListener('pointerup', up);
+      el.addEventListener('click', () => { if (tapOk) { tapOk = false; tap(); } });
+      el.addEventListener('pointercancel', () => { tapOk = false; if (st && st.moved) { st.done = true; snap(); } else st = null; });
       el.addEventListener('wheel', (e) => {
-        e.preventDefault(); list = items(); if (!list.length) return;
+        e.preventDefault(); const list = items(); if (!list.length) return;
         const j = Math.max(0, list.indexOf(current()));
         commit(list[(j + (e.deltaY > 0 ? 1 : -1) + list.length) % list.length]);
       }, { passive: false });
@@ -2311,14 +2377,14 @@
         current: () => this.state.symbol,
         render: (sym, plain) => (plain ? shortCode(sym) : `${this.symIcon(sym, 20)}<span>${esc(shortCode(sym))}</span>`),
         commit: (sym) => this.loadSymbol(sym),
-        tap: () => this.openSymbolSearch(),
+        tap: () => this.openPairsSheet(),
       });
       this.makeWheel($('#m-iv-wheel'), {
         items: () => this.favIntervals(),
         current: () => this.state.interval,
         render: (id) => (IVMAP[id].short === 'D' ? '1D' : IVMAP[id].short),
         commit: (id) => this.setInterval(id),
-        tap: () => this.openIntervalMenu($('#m-iv-wheel')),
+        tap: () => this.openTimeframeSheet(),
       });
       $('#m-title').onclick = () => { $('#m-title').classList.add('focus'); setTimeout(() => $('#m-title').classList.remove('focus'), 600); this.openSymbolSearch(); };
       $('#m-cur').onclick = () => this.openSymbolSheet();
@@ -2342,7 +2408,8 @@
       const close = () => { back.remove(); sheet.remove(); document.removeEventListener('keydown', onKey, true); };
       const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
       document.addEventListener('keydown', onKey, true);
-      back.onclick = close;
+      const openedAt = performance.now();
+      back.onclick = () => { if (performance.now() - openedAt > 350) close(); };
       // drag the grabber down to dismiss
       const grab = sheet.querySelector('.grab'); let gy = null;
       grab.onpointerdown = (e) => { gy = e.clientY; grab.setPointerCapture(e.pointerId); };
@@ -2357,6 +2424,77 @@
       const t = h(`<button class="tile ${cls}"><span data-i="${icon}"></span><span>${esc(label)}</span></button>`);
       t.onclick = onClick;
       return t;
+    },
+
+    openPairsSheet() {
+      let tab = this.state.mPairsTab || 'watchlist';
+      this.openSheet((sheet, close) => {
+        sheet.appendChild(h('<h2>Symbols</h2>'));
+        const search = h('<div class="search fake"><span data-i="search-sm"></span><input placeholder="Search all markets" readonly /></div>');
+        search.onclick = () => { close(); this.openSymbolSearch(); };
+        const tabs = h('<div class="tabs"></div>'), body = h('<div class="scroll pair-list"></div>');
+        sheet.append(search, tabs, body);
+        const row = (sym) => {
+          const m = this.meta(sym), q = this.quotes.get(sym) || {}, d = this.decimals(sym);
+          const ch = q.prevClose != null && q.last != null ? q.last - q.prevClose : null;
+          const r = h(`<div class="mwl-row ${sym === this.state.symbol ? 'cur' : ''}"><span class="ic">${this.symIcon(sym, 34)}</span>
+            <div class="mid"><b>${esc(shortCode(sym))}</b><small>${esc(m.name)}${m.source === 'binance' ? ' · Binance' : ''}</small></div>
+            <div class="rt"><b>${q.last != null ? fmtNum(q.last, d) : '—'}</b><small class="${cls(ch)}">${ch == null ? '' : `${fmtSigned(ch, d)} ${fmtPct((ch / q.prevClose) * 100)}`}</small></div></div>`);
+          r.onclick = () => { close(); this.loadSymbol(sym); };
+          return r;
+        };
+        const draw = () => {
+          tabs.innerHTML = '';
+          [['watchlist', 'Watchlist'], ['recent', 'Recent']].forEach(([id, name]) => { const b = h(`<button class="${id === tab ? 'on' : ''}">${name}</button>`); b.onclick = () => { tab = id; this.state.mPairsTab = id; draw(); }; tabs.appendChild(b); });
+          const add = h('<button>+ Add symbol</button>'); add.onclick = () => { close(); this.openSymbolSearch({ mode: 'watch' }); }; tabs.appendChild(add);
+          body.innerHTML = '';
+          if (tab === 'recent') {
+            const rec = (this.state.recentSyms || []).filter((x) => x);
+            rec.forEach((sym) => body.appendChild(row(sym)));
+            if (!rec.length) body.appendChild(h('<div class="empty" style="padding:16px 4px">No recent symbols yet.</div>'));
+          } else {
+            let collapsed = false;
+            this.state.watchlist.forEach((it) => {
+              if (typeof it === 'object') { collapsed = !!it.collapsed; body.appendChild(h(`<div class="sec" style="font-size:13px;margin:14px 4px 4px">${esc(it.section)}</div>`)); return; }
+              if (!collapsed) body.appendChild(row(it));
+            });
+          }
+          TD.hydrateIcons(sheet);
+          const cur = body.querySelector('.cur'); if (cur) cur.scrollIntoView({ block: 'center' });
+        };
+        draw();
+      });
+    },
+
+    openTimeframeSheet() {
+      this.openSheet((sheet, close) => {
+        sheet.appendChild(h('<h2>Timeframe</h2>'));
+        const body = h('<div class="scroll"></div>');
+        sheet.appendChild(body);
+        const draw = () => {
+          body.innerHTML = '';
+          const favs = this.favIntervals();
+          body.appendChild(h('<div class="sec" style="margin-top:0">Favorites</div>'));
+          const fr = h('<div class="fav-row"></div>');
+          favs.forEach((id) => { const b = h(`<button class="${id === this.state.interval ? 'on' : ''}">${esc(IVMAP[id].short === 'D' ? '1D' : IVMAP[id].short)}</button>`); b.onclick = () => { close(); this.setInterval(id); }; fr.appendChild(b); });
+          if (!favs.length) fr.appendChild(h('<span class="empty">Tap ☆ on a timeframe below to add it.</span>'));
+          body.appendChild(fr);
+          let g = null, grid = null;
+          for (const iv of INTERVALS) {
+            if (iv.group !== g) { g = iv.group; body.appendChild(h(`<div class="sec">${esc(g)}</div>`)); grid = h('<div class="grid tf"></div>'); body.appendChild(grid); }
+            const fav = this.state.favIntervals.includes(iv.id);
+            const t = h(`<button class="tile ${iv.id === this.state.interval ? 'on' : ''}"><span>${esc(iv.short === 'D' ? '1D' : iv.short)}</span><span class="fav" style="color:${fav ? '#ffb300' : '#6d6d6d'}"><span data-i="${fav ? 'star-on' : 'star-off'}"></span></span></button>`);
+            t.onclick = (e) => {
+              if (e.target.closest('.fav')) { e.stopPropagation(); this.toggleFavInterval(iv.id); draw(); return; }
+              close(); this.setInterval(iv.id);
+            };
+            grid.appendChild(t);
+          }
+          body.appendChild(h('<div class="hint">★ favorites are what the timeframe wheel scrolls through.</div>'));
+          TD.hydrateIcons(body);
+        };
+        draw();
+      });
     },
 
     openDrawingsSheet() {

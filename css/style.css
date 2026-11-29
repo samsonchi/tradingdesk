@@ -458,11 +458,11 @@ kbd { font-family: inherit; font-size: 12px; background: var(--tag-bg); border: 
    Mobile (TradingView mobile-style layout)
    ===================================================================== */
 .m-only { display: none !important; }
-@media (max-width: 980px) and (min-width: 769px) {
+@media (max-width: 980px) and (min-width: 769px) and (min-height: 501px) {
   .rightpanel { position: absolute; right: 46px; top: 50px; bottom: 0; z-index: 30; box-shadow: var(--menu-shadow); }
   .save-group, #btn-snapshot, #btn-fullscreen { display: none; }
 }
-@media (max-width: 768px) {
+@media (max-width: 768px), (max-height: 500px) and (pointer: coarse) {
   #app { height: 100vh; height: 100dvh; }
   .m-only { display: flex !important; }
   body { overscroll-behavior: none; }
@@ -653,7 +653,7 @@ kbd { font-family: inherit; font-size: 12px; background: var(--tag-bg); border: 
 .tv-sheet .toggles svg { width: 18px; height: 18px; }
 @keyframes fadeIn { from { opacity: 0; } }
 
-@media (max-width: 768px) {
+@media (max-width: 768px), (max-height: 500px) and (pointer: coarse) {
   #app { padding-top: env(safe-area-inset-top); background: #000; }
   .topbar, .bottombar, .draw-toggle, #btn-draw-toggle, .lefttools, .brand-mark { display: none !important; }
   .layout, .center { gap: 0; }
@@ -776,3 +776,77 @@ kbd { font-family: inherit; font-size: 12px; background: var(--tag-bg); border: 
   .modal.search-modal .sr-row { border-bottom-color: #141414; }
 }
 .m-back { display: none; }
+
+/* ---------- smooth wheel picker (symbol / timeframe) ---------- */
+.m-wheel-pop .track { position: relative; will-change: transform; }
+.m-wheel-pop .it { height: 30px !important; transition: none; transform-origin: left center; }
+.m-wheel-pop { height: 210px; padding: 0 !important; justify-content: flex-start; }
+.m-wheel-pop .lens { position: absolute; left: 8px; right: 8px; top: 90px; height: 30px; border-radius: 8px; background: rgba(255,255,255,.07); pointer-events: none; }
+.m-wheel-pop .fade { position: absolute; left: 0; right: 0; height: 60px; pointer-events: none; z-index: 2; }
+.m-wheel-pop .fade.t { top: 0; background: linear-gradient(rgba(40,40,40,.95), rgba(40,40,40,0)); }
+.m-wheel-pop .fade.b { bottom: 0; background: linear-gradient(rgba(40,40,40,0), rgba(40,40,40,.95)); }
+
+/* pairs / timeframe sheets */
+.tv-sheet .pair-list .mwl-row { padding-left: 4px; padding-right: 4px; border-bottom-color: #2a2a2a; }
+.tv-sheet .pair-list .mwl-row.cur { background: #2a2a2a; border-radius: 10px; }
+.tv-sheet .pair-list .mwl-row .mid b, .tv-sheet .pair-list .mwl-row .rt b { color: #f2f2f2; }
+.tv-sheet .search.fake { cursor: pointer; }
+.tv-sheet .grid.tf { grid-template-columns: repeat(4, 1fr); }
+.tv-sheet .grid.tf .tile { min-height: 54px; font-size: 16px; font-weight: 700; }
+.tv-sheet .fav-row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
+.tv-sheet .fav-row button { padding: 8px 16px; border-radius: 18px; background: #2d2d2d; color: #f2f2f2; font-size: 15px; font-weight: 600; }
+.tv-sheet .fav-row button.on { background: #f2f2f2; color: #000; }
+.tv-sheet .hint { color: #8c8c8c; font-size: 12px; margin: 10px 4px 0; }
+
+/* install-app prompt */
+.install-pop { position: fixed; z-index: 95; left: 12px; right: 12px; bottom: calc(132px + env(safe-area-inset-bottom)); display: flex; gap: 12px; align-items: center; padding: 14px; border-radius: 14px; background: #1f1f1f; color: #f2f2f2; box-shadow: 0 10px 40px rgba(0,0,0,.45); animation: sheetIn .25s ease-out; font-family: var(--font); }
+.install-pop img { width: 52px; height: 52px; border-radius: 12px; flex: 0 0 52px; }
+.install-pop .tx { flex: 1; min-width: 0; }
+.install-pop .tx b { display: block; font-size: 16px; }
+.install-pop .tx span { display: block; font-size: 13px; color: #a8a8a8; margin-top: 2px; line-height: 1.3; }
+.install-pop .act { display: flex; flex-direction: column; gap: 6px; }
+.install-pop .act button { padding: 8px 14px; border-radius: 18px; font-size: 14px; font-weight: 600; white-space: nowrap; }
+.install-pop .act .go { background: #2962ff; color: #fff; }
+.install-pop .act .no { color: #a8a8a8; }
+@media (min-width: 769px) and (pointer: fine) { .install-pop { left: auto; right: 24px; bottom: 24px; width: 400px; } }
+
+/* =====================================================================
+   Phone in landscape: chart gets the height — tab bar becomes a right rail
+   ===================================================================== */
+@media (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
+  #app { padding-right: calc(58px + env(safe-area-inset-right)); padding-top: 0; }
+  .mobile-nav { position: fixed; top: 0; right: 0; bottom: 0; width: calc(58px + env(safe-area-inset-right)); height: auto !important; flex-direction: column; justify-content: space-evenly; padding: 4px env(safe-area-inset-right) 4px 0; border-left: 1px solid #1a1a1a; }
+  .mobile-nav button { flex: 0 0 auto; height: 52px; }
+  .mobile-nav button b { display: none; }
+  .mobile-nav .badge { top: 10px; right: 10px; }
+  .m-head { height: 34px; padding-left: calc(8px + env(safe-area-inset-left)); }
+  #chart-host { top: 34px; }
+  .m-title { font-size: 16px; height: 28px; }
+  .m-pill, .m-pill .seg { height: 20px; }
+  .m-pill .seg { width: 26px; }
+  .m-cur { height: 26px; font-size: 13px; }
+  .m-ohlc { top: 36px; }
+  .legend { top: 36px; }
+  .m-chartbar, .m-cb-scroll { height: 44px !important; flex-basis: 44px !important; }
+  .m-cb-scroll { padding-left: calc(10px + env(safe-area-inset-left)); }
+  .m-chartbar button { height: 40px; width: 46px; }
+  .m-chartbar button svg { width: 24px; height: 24px; }
+  .wheel { height: 44px; }
+  .wheel .w-prev, .wheel .w-next { display: none !important; }
+  .wheel .w-cur { font-size: 18px; }
+  .wheel#m-sym-wheel { width: auto; min-width: 90px; max-width: 160px; }
+  .fav-bar { top: 40px !important; left: calc(6px + env(safe-area-inset-left)) !important; max-height: calc(100% - 50px); overflow-y: auto; scrollbar-width: none; padding: 2px 0 4px; }
+  .fav-bar button { height: 34px; width: 40px; }
+  .fav-bar button svg { width: 22px; height: 22px; }
+  .fav-bar .dt-grip { height: 12px; }
+  .rightpanel, .bottom-panel { top: 0 !important; bottom: 0 !important; right: calc(58px + env(safe-area-inset-right)) !important; }
+  .tv-sheet { left: auto; right: calc(58px + env(safe-area-inset-right)); width: min(560px, 100%); max-height: 96dvh; border-radius: 16px 0 0 0; }
+  .tv-sheet .grid { grid-template-columns: repeat(4, 1fr); }
+  .tv-sheet .grid.tf { grid-template-columns: repeat(6, 1fr); }
+  .tv-sheet h2 { margin: 2px 18px 8px; font-size: 19px; }
+  .modal.search-modal { height: 100dvh !important; }
+  .m-wheel-pop { height: 150px; }
+  .m-wheel-pop .lens { top: 60px; }
+  .install-pop { left: auto; right: 70px; bottom: 54px; width: 380px; }
+  #toasts { bottom: 56px; right: 70px; left: auto; }
+}
