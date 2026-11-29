@@ -187,10 +187,12 @@
     openMenuEl = m;
     return m;
   }
-  document.addEventListener('mousedown', (e) => {
+  const outside = (e) => {
     if (openMenuEl && !openMenuEl.contains(e.target)) closeMenus();
-    $$('.flyout').forEach((f) => { if (!f.contains(e.target)) f.remove(); });
-  });
+    $$('.flyout').forEach((f) => { if (!f.contains(e.target) && !e.target.closest('.lt-group')) f.remove(); });
+  };
+  document.addEventListener('mousedown', outside);
+  document.addEventListener('touchstart', outside, { passive: true });
 
   function openModal({ title, body, size = '', footer, onClose, noHead }) {
     closeMenus();
@@ -264,6 +266,7 @@
       this.bindTopbar();
       this.bindBottom();
       this.bindRightIcons();
+      this.bindMobile();
       this.bindReplay();
       this.bindDrawToolbar();
       this.bindKeyboard();
@@ -279,13 +282,19 @@
         txt.textContent = s === 'open' ? 'Deriv live' : s === 'closed' ? 'Reconnecting…' : 'Connecting…';
       });
 
+      const qp = new URLSearchParams(location.search);
+      if (qp.get('symbol')) this.state.symbol = qp.get('symbol');
+      if (qp.get('interval') && IVMAP[qp.get('interval')]) this.state.interval = qp.get('interval');
       this.loadSymbols().then(() => {
+        if (this.symbols.size && !this.symbols.has(this.state.symbol)) this.state.symbol = DEFAULT_STATE.symbol;
         this.loadSymbol(this.state.symbol, true);
         this.syncTickSubs();
       });
       setInterval(() => this.loadSymbols(), 5 * 60 * 1000);
       window.addEventListener('resize', () => this.positionPaneLegends());
       window.addEventListener('beforeunload', () => this.saveNow());
+      window.addEventListener('pagehide', () => this.saveNow());
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') this.saveNow(); });
     },
 
     saveState() {
@@ -455,7 +464,8 @@
       this.updateLegendHeader();
       this.renderRightPanel();
       this.syncTickSubs();
-      this.saveState();
+      this.saveNow();
+      this.syncUrl();
       document.title = `${shortCode(sym)} — tradingdesk`;
       await this.loadData();
     },
@@ -468,8 +478,18 @@
       this.chart.applyOptions({ timeScale: { timeVisible: !['D', 'W', 'M'].includes(id), secondsVisible: !!IVMAP[id].tick }, rightPriceScale: { mode: this.effectiveScaleMode() } });
       if (wasTick !== !!IVMAP[id].tick) this.createMainSeries();
       this.updateTopbar();
-      this.saveState();
+      this.saveNow();
+      this.syncUrl();
       await this.loadData();
+    },
+
+    syncUrl() {
+      try {
+        const u = new URL(location.href);
+        u.searchParams.set('symbol', this.state.symbol);
+        u.searchParams.set('interval', this.state.interval);
+        history.replaceState(null, '', u);
+      } catch { /* file:// etc. */ }
     },
 
     setChartType(t) {
@@ -620,7 +640,8 @@
       this.computeIndicators(true);
       if (fit) {
         const n = this.displayBars.length;
-        const show = this.iv().tick ? 300 : this.state.interval === 'M' ? 80 : 220;
+        const pw = this.chart.timeScale().width() || 800;
+        const show = Math.round(Math.min(this.iv().tick ? 300 : this.state.interval === 'M' ? 80 : 220, Math.max(45, pw / (this.mobile ? 6 : 4))));
         this.chart.timeScale().setVisibleLogicalRange({ from: Math.max(-5, n - show), to: n + 8 });
       }
       this.refreshPriceLines();
@@ -1346,7 +1367,8 @@
         const btn = h('<button class="lt-btn"><span></span></button>');
         btn.dataset.group = g.id;
         this.setGroupIcon(btn, g.emoji ? 'emoji' : mem);
-        btn.onclick = () => (g.emoji ? this.openToolFlyout(g, btn) : this.setTool(btn.dataset.tool));
+        const multi = g.sections.reduce((n, sct) => n + sct.items.length, 0) > 1;
+        btn.onclick = () => (g.emoji || (this.mobile && multi) ? this.openToolFlyout(g, btn) : this.setTool(btn.dataset.tool));
         const more = h('<button class="lt-more" title="More tools"><span data-i="chev-down"></span></button>');
         more.onclick = (e) => { e.stopPropagation(); this.openToolFlyout(g, btn); };
         this.groupBtns[g.id] = btn;
@@ -1969,6 +1991,75 @@
       if (this.state.positions.some((p) => p.symbol === sym)) { this.checkStops(sym, q); this.updatePositionsLive(); if (sym === this.state.symbol) this.updatePositionLines(); }
     },
 
+    /* ---------- mobile ---------- */
+    bindMobile() {
+      const mq = window.matchMedia('(max-width: 768px)');
+      const apply = () => {
+        const was = this.mobile;
+        this.mobile = mq.matches;
+        $('#app').classList.toggle('is-mobile', this.mobile);
+        $('#app').classList.toggle('draw-open', this.mobile && !!this.state.mDrawOpen);
+        if (this.mobile && !was) {
+          this.state.rightOpen = false; this.state.bottomOpen = false;
+          $('#bottom-panel').classList.add('collapsed');
+          this.renderRightPanel();
+        }
+        this.updateMobileNav();
+        setTimeout(() => this.positionPaneLegends(), 60);
+      };
+      mq.addEventListener ? mq.addEventListener('change', apply) : mq.addListener(apply);
+      apply();
+      $$('#mobile-nav button').forEach((b) => (b.onclick = () => this.setMobileTab(b.dataset.tab)));
+      $('#btn-draw-toggle').onclick = () => {
+        this.state.mDrawOpen = !this.state.mDrawOpen;
+        $('#app').classList.toggle('draw-open', this.state.mDrawOpen);
+        if (!this.state.mDrawOpen) { closeMenus(); this.setTool('cursor'); }
+        this.saveState();
+      };
+      $('#btn-m-undo').onclick = () => this.drawings.undo();
+      $('#btn-more').onclick = (e) => openMenu(e.currentTarget, [
+        { label: 'Compare symbol', icon: 'plus-circle', onClick: () => this.openSymbolSearch({ mode: 'compare' }) },
+        { label: 'Indicator templates', icon: 'indicators', onClick: () => this.openTemplatesMenu($('#btn-more')) },
+        { label: 'Bar replay', icon: 'replay', onClick: () => (this.replay.active || this.replay.selecting ? this.exitReplay() : this.enterReplaySelect()) },
+        { label: 'Redo', icon: 'redo', onClick: () => this.drawings.redo() },
+        { sep: true },
+        { label: 'Object tree', icon: 'layers', onClick: () => { this.state.rightPanel = 'objects'; this.state.bottomOpen = false; this.toggleRight(true); } },
+        { label: 'Notifications', icon: 'bell', onClick: () => { this.state.rightPanel = 'notifications'; this.state.bottomOpen = false; this.toggleRight(true); } },
+        { label: 'Take snapshot', icon: 'camera', onClick: () => this.snapshot('download') },
+        { label: 'Save layout', icon: 'watchlist', onClick: () => this.saveLayout() },
+        { sep: true },
+        { label: this.state.theme === 'dark' ? 'Light theme' : 'Dark theme', icon: this.state.theme === 'dark' ? 'sun' : 'moon', onClick: () => $('#btn-theme').click() },
+        { label: 'Chart settings', icon: 'gear', onClick: () => this.openSettings() },
+        { label: 'Fullscreen', icon: 'fullscreen', onClick: () => $('#btn-fullscreen').click() },
+        { label: 'About tradingdesk', icon: 'flag', onClick: () => this.openAbout() },
+      ], { align: 'right' });
+    },
+
+    setMobileTab(tab) {
+      if (tab === 'chart') { this.state.rightOpen = false; this.state.bottomOpen = false; }
+      else if (tab === 'trade') { this.state.rightOpen = false; this.state.bottomOpen = true; }
+      else { this.state.rightPanel = tab; this.state.rightOpen = true; this.state.bottomOpen = false; }
+      closeMenus();
+      $('#bottom-panel').classList.toggle('collapsed', !this.state.bottomOpen);
+      this.renderRightPanel();
+      this.renderBottomPanel();
+      this.updateMobileNav();
+      this.saveState();
+    },
+
+    updateMobileNav() {
+      const nav = $('#mobile-nav');
+      if (!nav) return;
+      const active = this.state.bottomOpen ? 'trade' : this.state.rightOpen ? this.state.rightPanel : 'chart';
+      $$('button', nav).forEach((b) => b.classList.toggle('active', b.dataset.tab === active));
+    },
+
+    // on mobile, picking a symbol from a list jumps back to the chart (like the TradingView app)
+    pickSymbol(sym) {
+      this.loadSymbol(sym);
+      if (this.mobile) this.setMobileTab('chart');
+    },
+
     /* ---------- right panel ---------- */
     bindRightIcons() {
       $$('#righticons [data-panel]').forEach((b) => (b.onclick = () => {
@@ -1988,7 +2079,9 @@
     toggleBottom(open) {
       this.state.bottomOpen = open == null ? !this.state.bottomOpen : open;
       $('#bottom-panel').classList.toggle('collapsed', !this.state.bottomOpen);
+      if (this.mobile && this.state.bottomOpen) this.state.rightOpen = false, this.renderRightPanel();
       this.renderBottomPanel();
+      this.updateMobileNav();
       this.saveState();
       setTimeout(() => this.positionPaneLegends(), 50);
     },
@@ -1997,6 +2090,7 @@
       const rp = $('#rightpanel');
       rp.classList.toggle('closed', !this.state.rightOpen);
       $$('#righticons [data-panel]').forEach((b) => b.classList.toggle('active', this.state.rightOpen && b.dataset.panel === this.state.rightPanel));
+      this.updateMobileNav();
       if (!this.state.rightOpen) return;
       rp.innerHTML = '';
       this.watchCells = new Map();
@@ -2048,7 +2142,7 @@
           <button class="rm" title="Remove from watchlist"><span data-i="close-sm"></span></button></div>`);
         row.onclick = (e) => {
           if (e.target.closest('.rm')) { this.state.watchlist.splice(idx, 1); this.saveState(); this.renderRightPanel(); this.syncTickSubs(); return; }
-          this.loadSymbol(sym);
+          this.pickSymbol(sym);
         };
         list.appendChild(row);
         this.watchCells.set(sym, { row, l: row.querySelector('.l'), c: row.querySelector('.c'), p: row.querySelector('.p') });
@@ -2197,7 +2291,7 @@
           <span class="acts"><button data-a="tg" title="${a.active ? 'Stop' : 'Restart'}"><span data-i="${a.active ? 'pause' : 'play'}"></span></button><button data-a="rm" title="Delete"><span data-i="trash"></span></button></span></div>`);
         it.querySelector('[data-a=tg]').onclick = () => { a.active = !a.active; a.firedAt = a.active ? null : a.firedAt; this.saveState(); this.syncTickSubs(); this.renderRightPanel(); this.refreshPriceLines(); };
         it.querySelector('[data-a=rm]').onclick = () => { this.state.alerts = this.state.alerts.filter((x) => x !== a); this.saveState(); this.syncTickSubs(); this.renderRightPanel(); this.refreshPriceLines(); };
-        it.querySelector('.main').onclick = () => this.loadSymbol(a.symbol);
+        it.querySelector('.main').onclick = () => this.pickSymbol(a.symbol);
         list.appendChild(it);
       }
       rp.appendChild(box);
@@ -2287,7 +2381,7 @@
       list.innerHTML = '';
       rows.forEach((r) => {
         const it = h(`<div class="wl-row" style="grid-template-columns:1fr 96px 70px">${''}<span class="s">${this.symIcon(r.sym, 18)}<span class="n">${esc(shortCode(r.sym))}</span></span><span>${fmtNum(r.last, this.decimals(r.sym))}</span><span class="${this.hotKind === 'vol' ? '' : cls(r.pct)}">${this.hotKind === 'vol' ? r.vol.toFixed(2) + '%' : fmtPct(r.pct)}</span></div>`);
-        it.onclick = () => this.loadSymbol(r.sym);
+        it.onclick = () => this.pickSymbol(r.sym);
         it.title = this.meta(r.sym).name;
         list.appendChild(it);
       });

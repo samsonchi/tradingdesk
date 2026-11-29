@@ -56,10 +56,13 @@
       host.appendChild(c);
       this.ctx = c.getContext('2d');
 
-      host.addEventListener('mousedown', (e) => this.onDown(e), true);
-      host.addEventListener('mousemove', (e) => this.onMove(e), true);
-      window.addEventListener('mouseup', (e) => this.onUp(e), true);
-      host.addEventListener('dblclick', (e) => this.onDbl(e), true);
+      // ignore the emulated mouse events browsers fire right after a touch
+      const fromMouse = (fn) => (e) => { if (Date.now() - this.lastTouch < 800) return; this.touch = false; fn(e); };
+      host.addEventListener('mousedown', fromMouse((e) => this.onDown(e)), true);
+      host.addEventListener('mousemove', fromMouse((e) => this.onMove(e)), true);
+      window.addEventListener('mouseup', fromMouse((e) => this.onUp(e)), true);
+      host.addEventListener('dblclick', fromMouse((e) => this.onDbl(e)), true);
+      this.bindTouch(host);
       host.addEventListener('contextmenu', (e) => this.onContext(e), true);
       host.addEventListener('mouseleave', () => { this.mouse = null; this.hoverId = null; this.dirty(); });
       window.addEventListener('keydown', (e) => { this.ctrl = e.ctrlKey || e.metaKey; this.shift = e.shiftKey; this.onKey(e); });
@@ -67,6 +70,65 @@
 
       const loop = () => { try { this.render(); } catch (err) { console.error(err); } requestAnimationFrame(loop); };
       requestAnimationFrame(loop);
+    }
+
+    /* ---------- touch (phones / tablets) ----------
+     * tap-tap or drag to draw, tap to select, drag handles, double-tap to edit / finish a path,
+     * long-press a drawing for its menu. Two-finger gestures go to the chart (pinch zoom). */
+    bindTouch(host) {
+      this.lastTouch = 0;
+      const synth = (t) => ({ clientX: t.clientX, clientY: t.clientY, button: 0, shiftKey: false, ctrlKey: false, metaKey: false, used: false, stopPropagation() { this.used = true; }, preventDefault() { this.used = true; } });
+      const swallow = (e) => { e.preventDefault(); e.stopPropagation(); };
+      host.addEventListener('touchstart', (e) => {
+        this.lastTouch = Date.now(); this.touch = true;
+        if (e.touches.length !== 1) { this.touchActive = false; clearTimeout(this.lpTimer); return; }
+        const t = e.touches[0];
+        if (this.editor && e.target === this.editor.ta) return;
+        // double-tap
+        const now = Date.now(), lt = this.lastTap;
+        if (lt && now - lt.t < 320 && Math.hypot(t.clientX - lt.x, t.clientY - lt.y) < 30) {
+          this.lastTap = null;
+          const dv = synth(t); this.onDbl(dv);
+          if (dv.used) { swallow(e); this.touchActive = false; return; }
+        } else this.lastTap = { t: now, x: t.clientX, y: t.clientY };
+        if (this.creating) this.onMove(synth(t)); // move the pending point to where the finger landed
+        const ev = synth(t);
+        this.onDown(ev);
+        this.touchActive = ev.used;
+        if (ev.used) swallow(e);
+        // long-press on a drawing -> context menu
+        clearTimeout(this.lpTimer);
+        this.lpAt = [t.clientX, t.clientY];
+        if (this.tool === 'cursor' && !this.creating) {
+          this.lpTimer = setTimeout(() => {
+            const [x, y] = this.localPos({ clientX: this.lpAt[0], clientY: this.lpAt[1] });
+            if (!this.hitTest(x, y)) return;
+            if (this.drag && this.drag.moved) return;
+            this.drag = null; this.touchActive = false;
+            if (navigator.vibrate) navigator.vibrate(15);
+            this.onContext(synth({ clientX: this.lpAt[0], clientY: this.lpAt[1] }));
+          }, 550);
+        }
+      }, { capture: true, passive: false });
+      host.addEventListener('touchmove', (e) => {
+        this.lastTouch = Date.now();
+        if (e.touches.length !== 1) return;
+        const t = e.touches[0];
+        if (this.lpAt && Math.hypot(t.clientX - this.lpAt[0], t.clientY - this.lpAt[1]) > 8) clearTimeout(this.lpTimer);
+        if (this.touchActive || this.creating || this.drag) { this.onMove(synth(t)); swallow(e); }
+      }, { capture: true, passive: false });
+      const end = (e) => {
+        this.lastTouch = Date.now();
+        clearTimeout(this.lpTimer);
+        if (!this.touchActive && !this.drag && !(this.creating && this.creating._free)) return;
+        const t = e.changedTouches[0];
+        if (t) this.mouse = this.localPos(t);
+        this.onUp(synth(t || { clientX: 0, clientY: 0 }));
+        this.touchActive = false;
+        swallow(e);
+      };
+      host.addEventListener('touchend', end, { capture: true, passive: false });
+      host.addEventListener('touchcancel', end, { capture: true, passive: false });
     }
 
     get list() { return this.app.currentDrawings(); }
@@ -100,7 +162,18 @@
         while (hi - lo > 1) { const m = (lo + hi) >> 1; if (bars[m].time <= t) lo = m; else hi = m; }
         logical = lo + (t - bars[lo].time) / (bars[hi].time - bars[lo].time);
       }
-      return ts.logicalToCoordinate(logical);
+      return this.logicalToX(logical);
+    }
+    // The chart library only maps whole bar indices reliably (fractional ones come back as 0),
+    // so interpolate between the two neighbouring bars. Needed when a drawing made on one
+    // timeframe lands between bars of another (e.g. a 15m point viewed on 1h).
+    logicalToX(l) {
+      const ts = this.app.chart.timeScale();
+      const f = Math.floor(l), a = ts.logicalToCoordinate(f);
+      if (a == null) return null;
+      if (l === f) return a;
+      const b = ts.logicalToCoordinate(f + 1);
+      return b == null ? a : a + (l - f) * (b - a);
     }
     xToTime(x) {
       const bars = this.app.displayBars, ts = this.app.chart.timeScale();
@@ -631,7 +704,7 @@
     }
 
     hitPrim(p, x, y, d) {
-      const tol = 6;
+      const tol = this.touch ? 14 : 6;
       if (p.noHit || p.k === 'axis') return false;
       if (p.k === 'line') return distToSeg(x, y, p.x1, p.y1, p.x2, p.y2) < Math.max(tol, (p.width ?? d.width ?? 1) / 2 + 3);
       if (p.k === 'path') {
@@ -669,7 +742,7 @@
         const hs = this.handlesOf(d);
         for (let i = 0; i < hs.length; i++) {
           const [hx, hy] = hs[i];
-          if (hx != null && hy != null && Math.hypot(hx - x, hy - y) <= 7) {
+          if (hx != null && hy != null && Math.hypot(hx - x, hy - y) <= (this.touch ? 18 : 7)) {
             if (d.pts.length === 1) return { id: d.id, handle: -1 };
             return { id: d.id, handle: i };
           }
@@ -747,7 +820,7 @@
         ctx.setLineDash([]);
         for (const [hx, hy] of hs) {
           if (hx == null || hy == null) continue;
-          ctx.beginPath(); ctx.arc(hx, hy, sel ? 5 : 4, 0, Math.PI * 2);
+          ctx.beginPath(); ctx.arc(hx, hy, this.touch ? (sel ? 8 : 6) : sel ? 5 : 4, 0, Math.PI * 2);
           ctx.fillStyle = c.bg; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = d.locked || this.locked ? '#787B86' : '#2962FF'; ctx.stroke();
         }
       }
