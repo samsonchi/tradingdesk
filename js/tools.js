@@ -626,21 +626,27 @@
         const o = [];
         o.push(PA([[l, ey], [r, ey], [r, ty], [l, ty]], { closed: true, fill: 'rgba(8,153,129,0.2)', stroke: false }));
         o.push(PA([[l, ey], [r, ey], [r, sy], [l, sy]], { closed: true, fill: 'rgba(242,54,69,0.2)', stroke: false }));
-        // outcome from real bars after entry
+        // outcome from real bars: the trade is only activated once a bar trades through the
+        // entry price (at/after the start time); only then are stop and target checked.
         const t0 = Math.min(Q[0].t, Q[1].t), t1 = Math.max(Q[0].t, Q[1].t);
-        let outcome = null, last = null, hitT = null;
+        let outcome = null, last = null, hitT = null, fillT = null;
         for (const b of e.bars) {
-          if (b.time < t0) continue; if (b.time > t1) break;
+          if (b.time < t0 - e.iv + 1) continue; if (b.time > t1) break;
+          if (fillT == null) {
+            if (b.low <= entry && b.high >= entry) fillT = Math.max(b.time, t0); else continue;
+          }
           last = b;
           const hitTarget = isLong ? b.high >= target : b.low <= target, hitStop = isLong ? b.low <= stop : b.high >= stop;
           if (hitStop) { outcome = 'stop'; hitT = b.time; break; }
           if (hitTarget) { outcome = 'target'; hitT = b.time; break; }
         }
-        const closeP = outcome === 'target' ? target : outcome === 'stop' ? stop : last ? last.close : null;
+        const filled = fillT != null;
+        const closeP = !filled ? null : outcome === 'target' ? target : outcome === 'stop' ? stop : last ? last.close : null;
         if (closeP != null) {
+          const fx = Math.max(l, e.X(fillT) ?? l);
           const cy = e.Y(closeP), cx = hitT ? e.X(hitT) : last ? e.X(last.time) : r;
-          o.push(PA([[l, ey], [cx, ey], [cx, cy], [l, cy]], { closed: true, fill: (isLong ? closeP >= entry : closeP <= entry) ? 'rgba(8,153,129,0.25)' : 'rgba(242,54,69,0.25)', stroke: false, noHit: true }));
-          o.push(L(l, ey, cx, cy, { color: e.text, width: 1, dash: 1, noHit: true }));
+          o.push(PA([[fx, ey], [cx, ey], [cx, cy], [fx, cy]], { closed: true, fill: (isLong ? closeP >= entry : closeP <= entry) ? 'rgba(8,153,129,0.25)' : 'rgba(242,54,69,0.25)', stroke: false, noHit: true }));
+          o.push(L(fx, ey, cx, cy, { color: e.text, width: 1, dash: 1, noHit: true }));
         }
         o.push(L(l, ey, r, ey, { color: '#787B86', width: 1 }));
         const riskAmt = d.riskMode === 'cash' ? +d.risk : (+d.account * +d.risk) / 100;
@@ -654,9 +660,9 @@
         o.push(label(mx, ty + (ty < ey ? -12 : 12), `Target: ${e.fmt(target)} (${tp.toFixed(3)}%) ${Math.round(Math.abs(target - entry) / pip)}, Amount: ${tAmt.toFixed(2)}`, '#089981'));
         o.push(label(mx, sy + (sy > ey ? 12 : -12), `Stop: ${e.fmt(stop)} (${sp.toFixed(3)}%) ${Math.round(Math.abs(stop - entry) / pip)}, Amount: ${sAmt.toFixed(2)}`, '#F23645'));
         {
-          const status = outcome === 'target' ? 'Closed (target hit)' : outcome === 'stop' ? 'Closed (stop hit)' : 'Open';
+          const status = !filled ? 'Waiting for entry' : outcome === 'target' ? 'Closed (target hit)' : outcome === 'stop' ? 'Closed (stop hit)' : 'Open';
           const pnl = closeP != null ? (closeP - entry) * qty * (isLong ? 1 : -1) : 0;
-          o.push(label(mx, ey + (ty < ey ? 14 : -14), `${isLong ? 'Long' : 'Short'} · ${status} P&L: ${pnl.toFixed(2)}, Qty: ${qty < 1 ? qty.toPrecision(3) : qty.toFixed(2)}\nRisk/Reward Ratio: ${rr.toFixed(2)}`, closeP != null && (isLong ? closeP >= entry : closeP <= entry) ? '#089981' : '#F23645', { base: ty < ey ? 'top' : 'bottom' }));
+          o.push(label(mx, ey + (ty < ey ? 14 : -14), `${isLong ? 'Long' : 'Short'} · ${status} P&L: ${pnl.toFixed(2)}, Qty: ${qty < 1 ? qty.toPrecision(3) : qty.toFixed(2)}\nRisk/Reward Ratio: ${rr.toFixed(2)}`, !filled ? '#787B86' : closeP != null && (isLong ? closeP >= entry : closeP <= entry) ? '#089981' : '#F23645', { base: ty < ey ? 'top' : 'bottom' }));
         }
         return o;
       },

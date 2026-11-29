@@ -261,7 +261,7 @@
         fmt: (p) => app.formatPrice(p),
         fmtSigned: (v) => (v >= 0 ? '' : '−') + app.formatPrice(Math.abs(v)),
         fmtTime: (t) => this.fmtTime(t),
-        pip: app.pipSize(), bars: app.displayBars, barAt: (t) => this.barAt(t), spacing: this.spacing(),
+        pip: app.pipSize(), iv: app.intervalSec(), bars: app.displayBars, barAt: (t) => this.barAt(t), spacing: this.spacing(),
         text: c.text, bg: c.bg, panel: app.state.theme === 'dark' ? '#1e222d' : '#ffffff', border: app.state.theme === 'dark' ? '#434651' : '#e0e3eb',
         info: (a, b) => {
           const dp = b.p - a.p, pct = a.p ? (dp / a.p) * 100 : 0;
