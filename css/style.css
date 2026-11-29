@@ -587,3 +587,7 @@ kbd { font-family: inherit; font-size: 12px; background: var(--tag-bg); border: 
 
 /* candle close countdown under the last-price label */
 .candle-timer { position: absolute; z-index: 4; height: 17px; line-height: 17px; color: #fff; font-size: 11.5px; text-align: center; pointer-events: none; font-variant-numeric: tabular-nums; border-radius: 0 0 2px 2px; }
+
+/* data-source filter in symbol search */
+.search-tabs .src-filter { margin-left: auto; padding: 4px 8px; border-radius: 16px; font-size: 13px; background: var(--tag-bg); border-color: transparent; }
+.sr-row .ex { width: 64px; }

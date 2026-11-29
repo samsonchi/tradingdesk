@@ -69,7 +69,7 @@
     watchlist: [
       { section: 'Indices' }, 'OTC_DJI', 'OTC_SPC', 'OTC_NDX', 'OTC_GDAXI',
       { section: 'Forex' }, 'frxEURUSD', 'frxGBPUSD', 'frxUSDJPY', 'frxAUDUSD',
-      { section: 'Crypto' }, 'cryBTCUSD', 'cryETHUSD',
+      { section: 'Crypto' }, 'cryBTCUSD', 'cryETHUSD', 'BINANCE:BTCUSDT', 'BINANCE:ETHUSDT', 'BINANCE:SOLUSDT', 'BINANCE:BNBUSDT',
       { section: 'Commodities' }, 'frxXAUUSD', 'frxXAGUSD',
       { section: 'Synthetics' }, 'R_100', 'R_75', '1HZ100V', 'BOOM1000', 'CRASH1000', 'stpRNG',
     ],
@@ -100,7 +100,7 @@
   }
 
   /* ======================= helpers ======================= */
-  const shortCode = (sym) => (sym || '').replace(/^(frx|cry|OTC_)/, '');
+  const shortCode = (sym) => (sym || '').replace(/^(BINANCE:|frx|cry|OTC_)/, '');
   const titleCase = (s) => (s || '').replace(/_/g, ' ').replace(/\bOTC\b/i, 'OTC').replace(/\b\w/g, (c) => c.toUpperCase());
   const fmtNum = (v, d) => (v == null || isNaN(v) ? '—' : Number(v).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }));
   const fmtSigned = (v, d) => (v == null || isNaN(v) ? '—' : (v > 0 ? '+' : v < 0 ? '−' : '') + fmtNum(Math.abs(v), d));
@@ -240,6 +240,7 @@
   const App = {
     state: loadState(),
     api: new TD.DerivAPI(),
+    sources: null,
     symbols: new Map(),
     raw: [], full: [], displayBars: [],
     loadToken: 0,
@@ -255,6 +256,7 @@
     /* ---------- boot ---------- */
     init() {
       TD.hydrateIcons();
+      this.sources = [TD.Sources.BinanceSource(), TD.Sources.DerivSource(this.api)];
       if (window.innerWidth < 980) { this.state.rightOpen = false; this.state.bottomOpen = false; }
       this.chartHost = $('#chart-host');
       this.applyTheme(false);
@@ -287,7 +289,7 @@
       if (qp.get('symbol')) this.state.symbol = qp.get('symbol');
       if (qp.get('interval') && IVMAP[qp.get('interval')]) this.state.interval = qp.get('interval');
       this.loadSymbols().then(() => {
-        if (this.symbols.size && !this.symbols.has(this.state.symbol)) this.state.symbol = DEFAULT_STATE.symbol;
+        if (!this.symbols.has(this.state.symbol) && this.loadedSources.has(this.src().id)) this.state.symbol = DEFAULT_STATE.symbol;
         this.loadSymbol(this.state.symbol, true);
         this.syncTickSubs();
       });
@@ -314,24 +316,25 @@
     },
     notify(msg) { toast(msg, '', 2000); },
 
+    src(sym = this.state.symbol) { return this.sources.find((x) => x.owns(sym)) || this.sources[this.sources.length - 1]; },
+    exch(sym = this.state.symbol) { return this.meta(sym).exchange || this.src(sym).exchange; },
+
     async loadSymbols() {
-      try {
-        const r = await this.api.activeSymbols();
-        for (const s of r.active_symbols) {
-          const pip = +s.pip_size || 0.01;
-          this.symbols.set(s.underlying_symbol, {
-            symbol: s.underlying_symbol, name: s.underlying_symbol_name, market: s.market, submarket: s.submarket,
-            subgroup: s.subgroup, pip, decimals: Math.max(0, Math.round(-Math.log10(pip))), open: !!s.exchange_is_open, suspended: !!s.is_trading_suspended,
-          });
+      this.loadedSources = this.loadedSources || new Set();
+      await Promise.all(this.sources.map(async (src) => {
+        try {
+          const list = await src.symbols();
+          for (const m of list) this.symbols.set(m.symbol, m);
+          this.loadedSources.add(src.id);
+        } catch (e) {
+          toast(`Could not load ${src.name} symbols: ${esc(e.message || e.code || 'network error')}`, 'err', 5000);
         }
-        if (this.mainSeries) { this.updateLegendHeader(); this.renderRightPanel(); }
-      } catch (e) {
-        toast('Could not load symbol list: ' + (e.message || e.code), 'err');
-      }
+      }));
+      if (this.mainSeries) { this.updateLegendHeader(); this.renderRightPanel(); }
     },
 
     meta(sym = this.state.symbol) {
-      return this.symbols.get(sym) || { symbol: sym, name: shortCode(sym), market: '', submarket: '', pip: 0.01, decimals: 2, open: false };
+      return this.symbols.get(sym) || { symbol: sym, name: shortCode(sym), market: String(sym).startsWith('BINANCE:') ? 'cryptocurrency' : '', submarket: '', pip: 0.01, decimals: 2, open: String(sym).startsWith('BINANCE:'), exchange: this.sources ? this.src(sym).exchange : 'Deriv' };
     },
     decimals(sym = this.state.symbol) { return this.meta(sym).decimals; },
     pipSize() { return this.meta().pip; },
@@ -523,16 +526,15 @@
       const sym = this.state.symbol, iv = this.iv();
       try {
         if (iv.tick) {
-          const r = await this.api.request({ ticks_history: sym, style: 'ticks', count: 1000, end: 'latest' });
+          const bars = await this.src(sym).ticks(sym, 1000);
           if (token !== this.loadToken) return;
-          const { prices = [], times = [] } = r.history || {};
-          this.raw = times.map((t, i) => ({ time: t, open: +prices[i], high: +prices[i], low: +prices[i], close: +prices[i] }));
+          this.raw = bars;
           this.noMore = true;
         } else {
           const gran = iv.agg ? 86400 : iv.sec;
-          const r = await this.api.candles(sym, gran, { count: iv.agg ? 5000 : 1000 });
+          const bars = await this.src(sym).candles(sym, gran, { count: iv.agg ? 5000 : 1000 });
           if (token !== this.loadToken) return;
-          this.raw = normCandles(r.candles, gran);
+          this.raw = bars;
           if (iv.agg) await this.loadAllHistory(token);
         }
       } catch (e) {
@@ -562,9 +564,9 @@
       const iv = this.iv(), gran = iv.agg ? 86400 : iv.sec;
       const end = this.raw[0].time - 1;
       try {
-        const r = await this.api.candles(this.state.symbol, gran, { count: iv.agg ? 5000 : 1000, end });
+        const got = await this.src().candles(this.state.symbol, gran, { count: iv.agg ? 5000 : 1000, end });
         if (token !== this.loadToken) return false;
-        const older = normCandles(r.candles, gran).filter((b) => b.time < this.raw[0].time);
+        const older = got.filter((b) => b.time < this.raw[0].time);
         if (!older.length) { this.noMore = true; return false; }
         this.raw = older.concat(this.raw);
         if (!silent) this.fullRender(false);
@@ -587,12 +589,11 @@
     },
 
     startLive(token) {
-      const sym = this.state.symbol, iv = this.iv();
+      const sym = this.state.symbol, iv = this.iv(), src = this.src(sym);
       this.stopLive();
       if (iv.tick) {
-        this.liveSub = this.api.subscribe({ ticks: sym }, (m) => {
-          if (token !== this.loadToken || !m.tick) return;
-          const p = +m.tick.quote, t = m.tick.epoch;
+        this.liveSub = src.subscribeTicks(sym, ({ price: p, epoch: t }) => {
+          if (token !== this.loadToken) return;
           const last = this.raw[this.raw.length - 1];
           if (last && last.time === t) Object.assign(last, { high: Math.max(last.high, p), low: Math.min(last.low, p), close: p });
           else if (!last || t > last.time) this.raw.push({ time: t, open: p, high: p, low: p, close: p });
@@ -603,20 +604,20 @@
         return;
       }
       const gran = iv.agg ? 86400 : iv.sec;
-      this.liveSub = this.api.subscribe({ ticks_history: sym, style: 'candles', granularity: gran, count: 1, end: 'latest' }, (m) => {
+      this.liveSub = src.subscribeCandles(sym, gran, (bar) => {
         if (token !== this.loadToken) return;
-        if (m.error) return; // e.g. MarketIsClosed — history already displayed
-        if (m.candles) normCandles(m.candles, gran).forEach((b) => this.applyBar(b));
-        if (m.ohlc) {
-          const o = m.ohlc;
-          this.applyBar({ time: +o.open_time, open: +o.open, high: +o.high, low: +o.low, close: +o.close });
-        }
+        this.applyBar(bar);
         this.liveRender();
       });
     },
 
     applyBar(b) {
       const raw = this.raw, last = raw[raw.length - 1];
+      if (b.merge) {
+        // a finer live bar inside a larger bucket (e.g. 1m bars building a 2m candle)
+        delete b.merge;
+        if (last && last.time === b.time) { last.high = Math.max(last.high, b.high); last.low = Math.min(last.low, b.low); last.close = b.close; return; }
+      }
       if (!last || b.time > last.time) raw.push(b);
       else if (b.time === last.time) raw[raw.length - 1] = b;
       else {
@@ -691,9 +692,8 @@
         this.compareSeries.push(entry);
         try {
           const first = this.raw[0] ? this.raw[0].time : undefined;
-          const r = await this.api.candles(sym, gran, { count: 5000, end: 'latest', start: first });
+          let bars = await this.src(sym).candles(sym, gran, { count: 5000, end: 'latest', start: first });
           if (token !== this.loadToken) return;
-          let bars = normCandles(r.candles, gran);
           if (iv.agg) bars = aggregate(bars, iv.agg);
           entry.bars = bars;
           series.setData(bars.map((b) => ({ time: b.time, value: b.close })));
@@ -880,7 +880,7 @@
     updateLegendHeader() {
       const m = this.meta();
       $('#lg-ico').innerHTML = this.symIcon(this.state.symbol, 20);
-      $('#lg-name').textContent = `${m.name} · ${this.iv().short === 'D' ? '1D' : this.iv().short} · Deriv`;
+      $('#lg-name').textContent = `${m.name} · ${this.iv().short === 'D' ? '1D' : this.iv().short} · ${this.exch()}`;
       const st = $('#lg-status');
       st.textContent = m.open ? 'Market open' : 'Closed';
       st.className = 'lg-status ' + (m.open ? 'open' : 'closed');
@@ -932,6 +932,15 @@
     symIcon(sym, size = 18) {
       const m = this.meta(sym);
       const code = shortCode(sym);
+      if (m.source === 'binance' || String(sym).startsWith('BINANCE:')) {
+        const base = m.base || code.replace(/(USDT|USDC|FDUSD|BTC|ETH|BNB|EUR|TRY)$/, '');
+        const COIN = { BTC: '#f7931a', ETH: '#627eea', BNB: '#f3ba2f', SOL: '#9945ff', XRP: '#23292f', DOGE: '#c2a633', ADA: '#0033ad', TRX: '#ff060a', TON: '#0098ea', LINK: '#2a5ada', DOT: '#e6007a', AVAX: '#e84142', LTC: '#345d9d', SHIB: '#ffa409', PEPE: '#3d8130', POL: '#8247e5', SUI: '#4da2ff', USDC: '#2775ca', FDUSD: '#1d9e74', NEAR: '#00c08b', UNI: '#ff007a', ATOM: '#2e3148', APT: '#06d6a0', ARB: '#28a0f0', OP: '#ff0420' };
+        let hsh = 0; for (const ch of base) hsh = (hsh * 31 + ch.charCodeAt(0)) >>> 0;
+        const bg = COIN[base] || `hsl(${hsh % 360} 55% 45%)`;
+        const label = base === 'BTC' ? '₿' : base === 'ETH' ? 'Ξ' : base.slice(0, base.length > 3 ? 2 : 3);
+        const fs = label.length >= 3 ? size * 0.34 : label.length === 2 ? size * 0.42 : size * 0.52;
+        return `<span class="sym-ico-c" title="${esc(m.exchange || 'Binance')}" style="background:${bg};width:${size}px;height:${size}px;flex-basis:${size}px;font-size:${fs}px">${esc(label)}</span>`;
+      }
       if ((m.market === 'forex' || m.market === 'commodities' || m.market === 'cryptocurrency') && code.length === 6) {
         const a = CUR[code.slice(0, 3)] || [code[0], '#607d8b'], b = CUR[code.slice(3)] || [code[3], '#607d8b'];
         if (m.market === 'commodities' || m.market === 'cryptocurrency') return `<span class="sym-ico-c" style="background:${a[1]};width:${size}px;height:${size}px;flex-basis:${size}px;font-size:${size * 0.45}px">${a[0]}</span>`;
@@ -957,16 +966,23 @@
       const titles = { change: 'Symbol Search', compare: 'Compare symbol', watch: 'Add symbol', alert: 'Symbol' };
       const body = h(`<div style="display:flex;flex-direction:column;min-height:0;flex:1">
         <div class="search-box"><span data-i="search-sm"></span><input placeholder="Search symbol or name" spellcheck="false" autocomplete="off"/></div>
-        <div class="search-tabs"></div>
+        <div class="search-tabs"><select class="src-filter" title="Data source"><option value="all">All sources</option>${this.sources.map((x) => `<option value="${x.id}">${x.name}</option>`).join('')}</select></div>
         <div class="search-list"></div>
-        <div class="search-foot">Simply start typing while on the chart to pull up this search box · Data: Deriv public API</div>
+        <div class="search-foot">Simply start typing while on the chart to pull up this search box · Data: ${this.sources.map((x) => x.name).join(' & ')} public APIs</div>
       </div>`);
-      let market = 'all', kb = 0, rows = [];
+      let market = this.state.searchMarket || 'all', source = this.state.searchSource || 'all', kb = 0, rows = [], vol = null;
       const input = body.querySelector('input'), list = body.querySelector('.search-list'), tabs = body.querySelector('.search-tabs');
+      const srcSel = tabs.querySelector('.src-filter');
+      srcSel.value = source;
+      srcSel.onchange = () => { source = srcSel.value; this.state.searchSource = source; render(); input.focus(); };
+      // Binance pairs sort by 24h quote volume (most traded first), like TradingView
+      const bn = this.sources.find((x) => x.id === 'binance');
+      if (bn) bn.tickers24h().then((m) => { vol = m; render(); }).catch(() => {});
       MARKETS.forEach((mk) => {
         const b = h(`<button class="${mk.id === market ? 'active' : ''}">${mk.name}</button>`);
-        b.onclick = () => { market = mk.id; $$('button', tabs).forEach((x) => x.classList.remove('active')); b.classList.add('active'); render(); input.focus(); };
-        tabs.appendChild(b);
+        b.onclick = () => { market = mk.id; this.state.searchMarket = market; $$('button', tabs).forEach((x) => x.classList.remove('active')); b.classList.add('active'); render(); input.focus(); };
+        tabs.insertBefore(b, srcSel);
+        if (mk.id === market) $$('button', tabs).forEach((x) => x.classList.toggle('active', x === b));
       });
       const pick = (sym) => {
         modal.close();
@@ -976,22 +992,34 @@
       };
       const render = () => {
         const q = input.value.trim().toUpperCase();
-        rows = Array.from(this.symbols.values()).filter((s) => (market === 'all' || s.market === market) && (!q || shortCode(s.symbol).toUpperCase().includes(q) || s.name.toUpperCase().includes(q) || s.symbol.toUpperCase().includes(q)));
+        const qn = q.replace(/[\s/:-]/g, '');
+        const srcOf = (s) => s.source || 'deriv';
+        rows = Array.from(this.symbols.values()).filter((s) => (market === 'all' || s.market === market) && (source === 'all' || srcOf(s) === source)
+          && (!q || shortCode(s.symbol).toUpperCase().includes(qn) || s.name.toUpperCase().includes(q) || s.name.toUpperCase().replace(/[\s/]/g, '').includes(qn) || s.symbol.toUpperCase().includes(q)));
+        const usd = (s) => (vol && vol.get(s.symbol) ? vol.get(s.symbol).qv * (['USDT', 'USDC', 'FDUSD', 'USD1', 'U'].includes(s.quote) ? 1 : 0.0001) : 0);
+        const score = (s) => { const c = shortCode(s.symbol).toUpperCase(); return !qn ? 1 : c === qn ? 0 : c.startsWith(qn) ? 1 : (s.base || '') === qn ? 1 : 2; };
         rows.sort((a, b) => {
-          const ac = shortCode(a.symbol).toUpperCase(), bc = shortCode(b.symbol).toUpperCase();
-          const as = q && ac.startsWith(q) ? 0 : 1, bs = q && bc.startsWith(q) ? 0 : 1;
-          return as - bs || MARKETS.findIndex((m) => m.id === a.market) - MARKETS.findIndex((m) => m.id === b.market) || ac.localeCompare(bc);
+          const sa = score(a), sb = score(b);
+          if (sa !== sb) return sa - sb;
+          const ma = MARKETS.findIndex((m) => m.id === a.market), mb = MARKETS.findIndex((m) => m.id === b.market);
+          if (ma !== mb) return ma - mb;
+          if (srcOf(a) !== srcOf(b)) return srcOf(a) === 'deriv' ? -1 : 1;   // Deriv's few crypto CFDs first, then Binance
+          if (srcOf(a) === 'binance') return usd(b) - usd(a) || shortCode(a.symbol).localeCompare(shortCode(b.symbol));
+          return shortCode(a.symbol).localeCompare(shortCode(b.symbol));
         });
         kb = 0;
         list.innerHTML = '';
         if (!rows.length) { list.appendChild(h(`<div class="empty">${this.symbols.size ? 'No symbols match your criteria' : 'Loading symbols…'}</div>`)); return; }
+        const total = rows.length;
+        rows = rows.slice(0, 250);
         rows.forEach((s, i) => {
           const code = shortCode(s.symbol);
           const hl = q ? code.replace(new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), (m) => `<mark>${m}</mark>`) : code;
-          const r = h(`<div class="sr-row ${i === 0 ? 'kb' : ''}">${this.symIcon(s.symbol, 22)}<span class="code">${hl}</span><span class="desc">${esc(s.name)}</span><span class="mkt">${esc(titleCase(s.submarket))}</span><span class="ex">Deriv</span></div>`);
+          const r = h(`<div class="sr-row ${i === 0 ? 'kb' : ''}">${this.symIcon(s.symbol, 22)}<span class="code">${hl}</span><span class="desc">${esc(s.name)}</span><span class="mkt">${esc(s.source === 'binance' ? s.submarket : titleCase(s.submarket))}</span><span class="ex">${esc(s.exchange || 'Deriv')}</span></div>`);
           r.onclick = () => pick(s.symbol);
           list.appendChild(r);
         });
+        if (total > rows.length) list.appendChild(h(`<div class="empty">Showing ${rows.length} of ${total} symbols — type to narrow the list</div>`));
       };
       input.addEventListener('input', render);
       input.addEventListener('keydown', (e) => {
@@ -1062,7 +1090,7 @@
       ], { align: 'right' });
       $('#btn-theme').onclick = () => { this.state.theme = this.state.theme === 'dark' ? 'light' : 'dark'; this.applyTheme(); this.saveState(); };
       $('#btn-trade').onclick = () => this.toggleBottom(true);
-      $('#btn-publish').onclick = () => toast(`Market data streamed from Deriv's public WebSocket API · status: ${this.api.status}`);
+      $('#btn-publish').onclick = () => toast(`Live data: Deriv (${this.api.status}) · Binance (${(this.sources.find((x) => x.id === 'binance') || {}).stream ? this.sources.find((x) => x.id === 'binance').stream.status : 'n/a'})`);
       $('#btn-menu').onclick = (e) => openMenu(e.currentTarget, [
         { el: h(`<div style="display:flex;align-items:center;gap:8px;padding:10px 16px 12px;font-size:18px;font-weight:700"><span data-i="logo" style="color:var(--text)"></span>tradingdesk</div>`) },
         { sep: true },
@@ -1104,7 +1132,7 @@
         if (/^\d+$/.test(v)) id = v; else if (/^\d*H$/.test(v)) id = String((parseInt(v) || 1) * 60);
         else if (/^1?D$/.test(v)) id = 'D'; else if (/^1?W$/.test(v)) id = 'W'; else if (/^1?M$/.test(v)) id = 'M'; else if (/^1?T$/.test(v)) id = '1T';
         m.close();
-        if (id && IVMAP[id]) this.setInterval(id); else toast('Unsupported interval. Deriv supports 1T, 1, 2, 3, 5, 10, 15, 30, 60, 120, 240, 480 minutes, D, W, M.', 'err', 5000);
+        if (id && IVMAP[id]) this.setInterval(id); else toast('Unsupported interval. Supported: 1T, 1, 2, 3, 5, 10, 15, 30, 60, 120, 240, 480 minutes, D, W, M.', 'err', 5000);
       };
     },
 
@@ -1278,7 +1306,7 @@
     openAbout() {
       openModal({
         title: 'About tradingdesk', size: 'md',
-        body: `<p style="margin-top:0;line-height:1.55"><b>tradingdesk</b> is an open, browser-based charting workstation. Prices stream live from the <b>Deriv public WebSocket API</b> (forex, indices, commodities, crypto and synthetic indices — no account needed).</p>
+        body: `<p style="margin-top:0;line-height:1.55"><b>tradingdesk</b> is an open, browser-based charting workstation. Prices stream live from the <b>Deriv</b> public WebSocket API (forex, indices, commodities, crypto and synthetic indices) and <b>Binance</b> public market data (every Binance spot crypto pair) — no account or API key needed.</p>
         <p style="line-height:1.55;color:var(--text2)">Charts render with TradingView Lightweight Charts™ (Apache-2.0). Drawings, indicators, alerts, watchlists and paper trades are stored only in this browser (localStorage).</p>
         <p style="line-height:1.55;color:var(--text2)">Paper trading is simulated — no real orders are sent anywhere. Not investment advice.</p>
         <p style="color:var(--muted);font-size:12px">Connection: ${esc(this.api.status)} · ${this.symbols.size} symbols loaded</p>`,
@@ -1325,7 +1353,7 @@
       ctx.font = '600 15px -apple-system, Roboto, sans-serif';
       ctx.fillStyle = this.colors().text;
       const last = this.displayBars[this.displayBars.length - 1];
-      ctx.fillText(`${this.meta().name} · ${this.iv().short} · Deriv${last ? '   C ' + this.formatPrice(last.close) : ''}`, 12, 22);
+      ctx.fillText(`${this.meta().name} · ${this.iv().short} · ${this.exch()}${last ? '   C ' + this.formatPrice(last.close) : ''}`, 12, 22);
       ctx.font = '12px -apple-system, Roboto, sans-serif'; ctx.fillStyle = this.colors().sub;
       ctx.fillText(`tradingdesk · ${new Date().toUTCString()}`, 12, 40);
       const name = `tradingdesk_${shortCode(this.state.symbol)}_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.png`;
@@ -1920,7 +1948,7 @@
           const bars = this.displayBars;
           let i = bars.findIndex((b) => b.time >= t);
           if (i < 0) i = bars.length - 1;
-          if (bars[0] && t < bars[0].time) toast('Earliest available data shown — Deriv history is limited for this interval.', '', 4000);
+          if (bars[0] && t < bars[0].time) toast(`Earliest available data shown — ${this.exch()} history is limited for this interval.`, '', 4000);
           const span = 60;
           this.chart.timeScale().setVisibleLogicalRange({ from: i - span, to: i + span });
         } }],
@@ -1993,14 +2021,13 @@
         if (this.tickSubs.has(sym)) continue;
         if (!this.quotes.has(sym)) this.quotes.set(sym, { symbol: sym });
         this.fetchDaily(sym);
-        this.tickSubs.set(sym, this.api.subscribe({ ticks: sym }, (m) => this.onTick(sym, m)));
+        this.tickSubs.set(sym, this.src(sym).subscribeQuote(sym, (q) => this.onTick(sym, q), (err) => this.onTick(sym, { error: err })));
       }
     },
 
     async fetchDaily(sym) {
       try {
-        const r = await this.api.candles(sym, 86400, { count: 10 });
-        const cs = normCandles(r.candles, 86400);
+        const cs = await this.src(sym).candles(sym, 86400, { count: 10 });
         const q = this.quotes.get(sym) || { symbol: sym };
         if (cs.length) {
           const last = cs[cs.length - 1], prev = cs[cs.length - 2];
@@ -2014,17 +2041,18 @@
       } catch { /* ignore */ }
     },
 
+    // m: normalised quote from a source: {price, bid, ask, epoch, dayOpen?, high?, low?, dayStart?} or {error}
     onTick(sym, m) {
       const q = this.quotes.get(sym) || { symbol: sym };
       this.quotes.set(sym, q);
       if (m.error) { q.closed = m.error.code === 'MarketIsClosed'; q.error = m.error.message; this.onQuote(sym, q, null); return; }
-      if (!m.tick) return;
-      const t = m.tick, p = +t.quote, day = t.epoch - (t.epoch % 86400);
+      const p = m.price, day = m.dayStart != null ? m.dayStart : m.epoch - (m.epoch % 86400);
       q.closed = false;
-      if (q.dayStart != null && day > q.dayStart) { q.prevClose = q.last; q.dayOpen = p; q.high = p; q.low = p; q.dayStart = day; }
+      if (q.dayStart != null && day > q.dayStart) { q.prevClose = q.last; q.dayOpen = m.dayOpen ?? p; q.high = p; q.low = p; q.dayStart = day; }
       const prevPrice = q.last;
-      q.last = p; q.bid = t.bid != null ? +t.bid : undefined; q.ask = t.ask != null ? +t.ask : undefined; q.epoch = t.epoch;
-      q.high = Math.max(q.high ?? p, p); q.low = Math.min(q.low ?? p, p);
+      q.last = p; q.bid = m.bid; q.ask = m.ask; q.epoch = m.epoch;
+      if (m.dayOpen != null) q.dayOpen = m.dayOpen;
+      q.high = Math.max(q.high ?? p, m.high ?? p, p); q.low = Math.min(q.low ?? p, m.low ?? p, p);
       this.onQuote(sym, q, prevPrice);
     },
 
@@ -2238,14 +2266,14 @@
         <div class="dt-head"><span class="nm">${this.symIcon(sym, 24)}${esc(shortCode(sym))}</span>
           <button class="tb-btn icon" data-a="alert" title="Add alert"><span data-i="alarm"></span></button>
           <button class="tb-btn icon" data-a="more" title="More"><span data-i="dots"></span></button></div>
-        <div class="dt-sub"><a href="#" data-a="search">${esc(m.name)}</a> · <span>Deriv</span></div>
+        <div class="dt-sub"><a href="#" data-a="search">${esc(m.name)}</a> · <span>${esc(this.exch(sym))}</span></div>
         <div class="dt-sub2">${esc(titleCase(m.market))}: ${esc(titleCase(m.submarket))}</div>
         <div class="dt-price"><span class="p" id="dt-p">—</span><span class="cur">${esc(this.quoteCurrency(sym))}</span><span class="ch" id="dt-ch"></span></div>
         <div class="dt-status" id="dt-status"></div>
         <div class="dt-upd" id="dt-upd"></div>
         <div class="dt-stats" id="dt-stats"></div>
         <div class="perf" id="dt-perf"></div>
-        <div class="news-card"><span class="tag">Data</span> · <span style="color:var(--text2)">Deriv public feed</span><p>${esc(m.name)} quotes stream in real time over WebSocket. Synthetic indices trade 24/7; forex, indices and commodities follow market hours.</p></div>
+        <div class="news-card"><span class="tag">Data</span> · <span style="color:var(--text2)">${esc(this.exch(sym))} public feed</span><p>${m.source === 'binance' ? `${esc(m.name)} spot prices stream live from Binance. Crypto trades 24/7.` : `${esc(m.name)} quotes stream in real time over WebSocket. Synthetic indices trade 24/7; forex, indices and commodities follow market hours.`}</p></div>
       </div>`);
       el.querySelector('[data-a=search]').onclick = (e) => { e.preventDefault(); this.openSymbolSearch(); };
       el.querySelector('[data-a=alert]').onclick = () => this.openAlertDialog();
@@ -2261,6 +2289,7 @@
 
     quoteCurrency(sym) {
       const m = this.meta(sym), code = shortCode(sym);
+      if (m.source === 'binance') return m.quote || 'USDT';
       if ((m.market === 'forex' || m.market === 'commodities' || m.market === 'cryptocurrency') && code.length === 6) return code.slice(3);
       if (m.market === 'indices') return ({ GDAXI: 'EUR', FCHI: 'EUR', AEX: 'EUR', SX5E: 'EUR', FTSE: 'GBP', N225: 'JPY', HSI: 'HKD', AS51: 'AUD', SSMI: 'CHF' })[code] || 'USD';
       return 'USD';
@@ -2284,8 +2313,8 @@
     async loadDailyStats(sym) {
       if (this.dailyCache.has(sym) && Date.now() - this.dailyCache.get(sym).at < 10 * 60 * 1000) { this.renderDailyStats(); return; }
       try {
-        const r = await this.api.candles(sym, 86400, { count: 400 });
-        this.dailyCache.set(sym, { at: Date.now(), bars: normCandles(r.candles, 86400) });
+        const bars = await this.src(sym).candles(sym, 86400, { count: 400 });
+        this.dailyCache.set(sym, { at: Date.now(), bars });
         if (sym === this.state.symbol) this.renderDailyStats();
       } catch { /* ignore */ }
     },
@@ -2399,15 +2428,27 @@
       box.querySelector('.rp-head button').onclick = () => { this.hotData = null; this.renderRightPanel(); };
       const list = box.querySelector('.panel-list');
       if (!this.hotData || Date.now() - this.hotData.at > 5 * 60 * 1000) {
-        list.innerHTML = '<div class="empty"><span class="spinner" style="display:inline-block"></span><br/>Scanning all Deriv markets…</div>';
+        list.innerHTML = `<div class="empty"><span class="spinner" style="display:inline-block"></span><br/>Scanning ${this.sources.map((x) => x.name).join(' & ')} markets…</div>`;
         if (!this.hotLoading) {
           this.hotLoading = true;
-          const syms = Array.from(this.symbols.keys()), rows = [];
+          const rows = [];
+          // Binance: one request returns 24h stats for every pair (liquid USD-quoted pairs only)
+          const bn = this.sources.find((x) => x.id === 'binance');
+          if (bn) {
+            try {
+              const m = await bn.tickers24h();
+              for (const [sym, t] of m) {
+                const meta = this.symbols.get(sym);
+                if (!meta || !['USDT', 'USDC', 'FDUSD'].includes(meta.quote) || t.qv < 2e6 || !t.low) continue;
+                rows.push({ sym, last: t.last, pct: t.pct, vol: ((t.high - t.low) / t.low) * 100 });
+              }
+            } catch { /* ignore */ }
+          }
+          const syms = Array.from(this.symbols.keys()).filter((k) => this.src(k).id === 'deriv');
           for (let i = 0; i < syms.length; i += 12) {
             await Promise.all(syms.slice(i, i + 12).map(async (s) => {
               try {
-                const r = await this.api.candles(s, 86400, { count: 10 });
-                const cs = normCandles(r.candles, 86400);
+                const cs = await this.src(s).candles(s, 86400, { count: 10 });
                 if (cs.length < 2) return;
                 const l = cs[cs.length - 1], p = cs[cs.length - 2];
                 rows.push({ sym: s, last: l.close, pct: ((l.close - p.close) / p.close) * 100, vol: ((l.high - l.low) / l.low) * 100 });
@@ -2613,7 +2654,7 @@
         this.updatePositionsLive(true);
       } else if (tab === 'history') {
         const rows = this.state.orders.slice().reverse();
-        body.innerHTML = rows.length ? `<table class="grid"><thead><tr><th>Time (UTC)</th><th>Symbol</th><th>Action</th><th>Side</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Realized P&amp;L</th><th>Note</th></tr></thead><tbody>${rows.map((o) => `<tr><td>${fmtTime(o.closeTime || o.time)}</td><td>${esc(shortCode(o.symbol))}</td><td>${o.action === 'open' ? 'Open' : 'Close'}</td><td class="${o.side === 'buy' ? 'up' : 'down'}">${o.side.toUpperCase()}</td><td class="num">${o.qty}</td><td class="num">${fmtNum(o.action === 'open' ? o.entry : o.exit, this.decimals(o.symbol))}</td><td class="num ${o.pnl != null ? cls(o.pnl) : ''}">${o.pnl != null ? (o.pnl >= 0 ? '+' : '') + o.pnl.toFixed(2) : ''}</td><td>${esc(o.reason || '')}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No orders yet. Paper trades are simulated with live Deriv bid/ask prices.</div>';
+        body.innerHTML = rows.length ? `<table class="grid"><thead><tr><th>Time (UTC)</th><th>Symbol</th><th>Action</th><th>Side</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Realized P&amp;L</th><th>Note</th></tr></thead><tbody>${rows.map((o) => `<tr><td>${fmtTime(o.closeTime || o.time)}</td><td>${esc(shortCode(o.symbol))}</td><td>${o.action === 'open' ? 'Open' : 'Close'}</td><td class="${o.side === 'buy' ? 'up' : 'down'}">${o.side.toUpperCase()}</td><td class="num">${o.qty}</td><td class="num">${fmtNum(o.action === 'open' ? o.entry : o.exit, this.decimals(o.symbol))}</td><td class="num ${o.pnl != null ? cls(o.pnl) : ''}">${o.pnl != null ? (o.pnl >= 0 ? '+' : '') + o.pnl.toFixed(2) : ''}</td><td>${esc(o.reason || '')}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No orders yet. Paper trades are simulated with live bid/ask prices from each symbol&#39;s exchange.</div>';
       } else {
         const rows = this.state.alertLog.slice().reverse();
         body.innerHTML = rows.length ? `<table class="grid"><thead><tr><th>Time (UTC)</th><th>Type</th><th>Event</th><th>Details</th></tr></thead><tbody>${rows.map((l) => `<tr><td>${fmtTime(l.time)}</td><td>${l.kind === 'order' ? 'Order' : 'Alert'}</td><td>${esc(l.title)}</td><td>${esc(l.text || '')}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No log entries yet.</div>';
