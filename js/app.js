@@ -275,6 +275,7 @@
       this.renderBottomPanel();
       this.updateTopbar();
       this.startClock();
+      this.startCountdown();
 
       this.api.onStatus((s) => {
         const dot = $('#conn-dot'), txt = $('#conn-text');
@@ -665,6 +666,7 @@
       this.computeIndicators(false);
       if (this.crosshairIdx == null) this.updateLegend();
       this.updatePositionLines();
+      this.updateCountdown();
       if (prevLen !== this.full.length) this.drawings.dirty();
     },
 
@@ -1923,6 +1925,48 @@
           this.chart.timeScale().setVisibleLogicalRange({ from: i - span, to: i + span });
         } }],
       });
+    },
+
+    /* ---------- candle close countdown (under the last-price label, like TradingView) ---------- */
+    startCountdown() {
+      this.timeOffset = 0;
+      const sync = () => this.api.request({ time: 1 }).then((r) => { this.timeOffset = r.time * 1000 - Date.now(); }).catch(() => {});
+      sync(); setInterval(sync, 10 * 60 * 1000);
+      this.timerEl = h('<div class="candle-timer hidden"></div>');
+      this.chartHost.appendChild(this.timerEl);
+      setInterval(() => this.updateCountdown(), 1000);
+    },
+
+    nextBarTime(last) {
+      const iv = this.iv();
+      if (iv.agg === 'W') return last.time + 7 * 86400;
+      if (iv.agg === 'M') { const d = new Date(last.time * 1000); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1) / 1000; }
+      return last.time + iv.sec;
+    },
+
+    updateCountdown() {
+      const el = this.timerEl;
+      if (!el || !this.mainSeries) return;
+      const hide = () => el.classList.add('hidden');
+      const iv = this.iv(), bars = this.displayBars, last = bars[bars.length - 1];
+      if (!last || iv.tick || this.replay.active) return hide();
+      const q = this.quotes.get(this.state.symbol);
+      if (q && q.closed) return hide();
+      const now = (Date.now() + (this.timeOffset || 0)) / 1000;
+      const next = this.nextBarTime(last), rem = Math.floor(next - now);
+      if (rem <= 0 || rem > next - last.time) return hide();   // stale / market closed
+      let y, W, H, sw;
+      try { y = this.mainSeries.priceToCoordinate(last.close); W = this.chart.timeScale().width(); H = this.chart.panes()[0].getHeight(); sw = this.chart.priceScale('right').width(); } catch { return hide(); }
+      if (y == null || y < 0 || y > H - 20) return hide();
+      const p2 = (n) => String(n).padStart(2, '0');
+      const d = Math.floor(rem / 86400), hh = Math.floor((rem % 86400) / 3600), mm = Math.floor((rem % 3600) / 60), ss = rem % 60;
+      el.textContent = d > 0 ? `${d}d ${hh}h` : hh > 0 ? `${p2(hh)}:${p2(mm)}:${p2(ss)}` : `${p2(mm)}:${p2(ss)}`;
+      const t = this.effectiveType(), st = this.state.settings;
+      el.style.background = ['line', 'linemarkers', 'step', 'area'].includes(t) ? '#2962FF' : last.close >= last.open ? st.upColor : st.downColor;
+      el.style.left = W + 1 + 'px';
+      el.style.width = Math.max(40, sw - 1) + 'px';
+      el.style.top = Math.round(y + 9) + 'px';
+      el.classList.remove('hidden');
     },
 
     startClock() {

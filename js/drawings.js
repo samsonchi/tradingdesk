@@ -90,7 +90,7 @@
           this.lastTap = null;
           const dv = synth(t); this.onDbl(dv);
           if (dv.used) { swallow(e); this.touchActive = false; return; }
-        } else this.lastTap = { t: now, x: t.clientX, y: t.clientY };
+        }
         if (this.creating) this.onMove(synth(t)); // move the pending point to where the finger landed
         const ev = synth(t);
         this.onDown(ev);
@@ -114,12 +114,22 @@
         this.lastTouch = Date.now();
         if (e.touches.length !== 1) return;
         const t = e.touches[0];
-        if (this.lpAt && Math.hypot(t.clientX - this.lpAt[0], t.clientY - this.lpAt[1]) > 8) clearTimeout(this.lpTimer);
+        if (this.lpAt && Math.hypot(t.clientX - this.lpAt[0], t.clientY - this.lpAt[1]) > 8) { clearTimeout(this.lpTimer); this.pendingTap = null; }
         if (this.touchActive || this.creating || this.drag) { this.onMove(synth(t)); swallow(e); }
       }, { capture: true, passive: false });
       const end = (e) => {
         this.lastTouch = Date.now();
         clearTimeout(this.lpTimer);
+        const pt = this.pendingTap; this.pendingTap = null;
+        const t0 = e.changedTouches[0];
+        // only a real tap (finger barely moved) can be the first half of a double-tap
+        const isTap = t0 && this.lpAt && Math.hypot(t0.clientX - this.lpAt[0], t0.clientY - this.lpAt[1]) < 10;
+        this.lastTap = isTap ? { t: Date.now(), x: t0.clientX, y: t0.clientY } : null;
+        if (pt && t0 && this.lpAt && Math.hypot(t0.clientX - this.lpAt[0], t0.clientY - this.lpAt[1]) < 10 && !this.touchActive) {
+          if (pt.id) { const d = this.list.find((q) => q.id === pt.id); if (d) { this.selectedId = d.id; this.app.onSelectDrawing(d); } }
+          else if (pt.deselect && this.selectedId) { this.selectedId = null; this.app.onSelectDrawing(null); }
+          this.dirty();
+        }
         if (!this.touchActive && !this.drag && !(this.creating && this.creating._free)) return;
         const t = e.changedTouches[0];
         if (t) this.mouse = this.localPos(t);
@@ -397,6 +407,12 @@
       // cursor mode
       if (this.hidden) return;
       const hit = this.hitTest(x, y);
+      if (this.touch) {
+        // TradingView mobile behaviour: a finger only grabs a drawing that is already selected.
+        // Anything else lets the chart pan; a tap (no movement) selects / deselects on release.
+        this.pendingTap = { id: hit && hit.id !== this.selectedId ? hit.id : null, deselect: !hit };
+        if (!hit || hit.id !== this.selectedId) return;
+      }
       if (hit) {
         e.stopPropagation(); e.preventDefault();
         const d = this.list.find((q) => q.id === hit.id);
@@ -804,6 +820,7 @@
       }
       ctx.restore();
       this.drawAxis(ctx, axisQueue, W, H, FW, FH);
+      if (this.app.updateCountdown) this.app.updateCountdown();
     }
 
     drawOne(ctx, d, sel, hov, axisQueue) {
