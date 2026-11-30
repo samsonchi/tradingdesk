@@ -776,7 +776,7 @@
         const paneIdx = def.overlay ? 0 : pane++;
         const priceBased = def.overlay || ['atr', 'macd', 'mom', 'stdev'].includes(ind.type);
         const precision = priceBased ? d : 2;
-        const plots = def.plots.map((pl, k) => {
+        const plots = def.shapes ? [] : def.plots.map((pl, k) => {
           const color = (ind.colors && ind.colors[pl.key]) || pl.color;
           const opts = {
             color, lineWidth: pl.type === 'dots' ? 1 : 1.5, priceLineVisible: false, lastValueVisible: true, crosshairMarkerVisible: pl.type !== 'dots',
@@ -803,9 +803,12 @@
       const bars = this.displayBars;
       for (const e of this.indEntries) {
         if (!bars.length) { e.plots.forEach((p) => p.series.setData([])); e.res = null; continue; }
+        if (e.def.shapes && !full && e.res && e.shapeLen === bars.length && Date.now() - (e.shapeAt || 0) < 1000) continue;
         let res;
-        try { res = e.def.calc(bars, e.ind.params); } catch (err) { console.error(err); continue; }
+        const ctx = { iv: this.intervalSec(), colors: Object.fromEntries(e.def.plots.map((pl) => [pl.key, (e.ind.colors && e.ind.colors[pl.key]) || pl.color])) };
+        try { res = e.def.calc(bars, e.ind.params, ctx); } catch (err) { console.error(err); continue; }
         e.res = res;
+        if (e.def.shapes) { e.shapeLen = bars.length; e.shapeAt = Date.now(); }
         for (const p of e.plots) {
           const arr = res[p.pl.key], colors = p.pl.colorKey ? res[p.pl.colorKey] : null;
           const point = (i) => {
@@ -819,11 +822,15 @@
           else { try { p.series.update(point(bars.length - 1)); } catch { p.series.setData(bars.map((_, i) => point(i))); } }
         }
       }
+      // shapes from price-action indicators (FVG, order blocks, sessions…) go to the drawing layer
+      this.indShapes = this.state.hideInd ? [] : this.indEntries.filter((e) => e.def.shapes && e.ind.visible !== false && e.res && e.res.shapes).flatMap((e) => e.res.shapes);
+      if (this.drawings) this.drawings.dirty();
       if (this.crosshairIdx == null) this.updateIndicatorValues();
     },
 
     indLabel(e) {
-      const vals = Object.entries(e.ind.params).map(([, v]) => v).join(' ');
+      const keys = e.def.legendParams || Object.keys(e.ind.params);
+      const vals = keys.map((k) => e.ind.params[k]).filter((v) => typeof v !== 'boolean').join(' ');
       return `${e.def.short}${vals ? ' ' + vals : ''}`;
     },
 
@@ -880,6 +887,7 @@
       for (const e of this.indEntries) {
         if (!e.valueEl) continue;
         if (!e.res) { e.valueEl.innerHTML = ''; continue; }
+        if (e.def.shapes) { e.valueEl.innerHTML = e.res.note ? `<span style="color:var(--muted)">${esc(e.res.note)}</span>` : ''; continue; }
         const i = idx != null ? idx : this.displayBars.length - 1;
         const precision = e.def.overlay || ['atr', 'macd', 'mom', 'stdev'].includes(e.ind.type) ? this.decimals() : 2;
         e.valueEl.innerHTML = e.plots.map((p) => {
@@ -1216,7 +1224,7 @@
     },
 
     openIndicators() {
-      const cats = ['All', 'Trend', 'Oscillators', 'Volatility'];
+      const cats = ['All', 'Trend', 'Oscillators', 'Volatility', 'Smart Money', 'Sessions'];
       const body = h(`<div style="display:flex;flex-direction:column;min-height:0;flex:1">
         <div class="search-box"><span data-i="search-sm"></span><input placeholder="Search" style="text-transform:none" /></div>
         <div class="ind-modal"><div class="ind-side"></div><div class="ind-list"></div></div></div>`);
@@ -1259,6 +1267,8 @@
         let el;
         const opts = (def.paramOptions && def.paramOptions[k]) || (k === 'source' ? SOURCES : null);
         if (opts) el = h(`<select>${opts.map((o) => `<option ${o === ind.params[k] ? 'selected' : ''}>${o}</option>`).join('')}</select>`);
+        else if (typeof v === 'boolean') el = h(`<input type="checkbox" ${ind.params[k] ? 'checked' : ''}/>`);
+        else if (typeof v === 'string') el = h(`<input type="text" value="${esc(ind.params[k])}" placeholder="${esc(v)}"/>`);
         else el = h(`<input type="number" step="${String(v).includes('.') ? '0.01' : '1'}" value="${ind.params[k]}"/>`);
         inputs[k] = el; g.appendChild(el);
       }
@@ -1275,7 +1285,7 @@
           { label: 'Defaults', onClick: (m) => { ind.params = { ...def.params }; ind.colors = {}; m.close(); this.rebuildIndicators(); this.saveState(); } },
           { label: 'Cancel', onClick: (m) => m.close() },
           { label: 'Ok', cls: 'primary', onClick: (m) => {
-            for (const [k, el] of Object.entries(inputs)) ind.params[k] = el.tagName === 'SELECT' ? el.value : Math.max(+el.value || def.params[k], 0.0001);
+            for (const [k, el] of Object.entries(inputs)) { const dv = def.params[k]; ind.params[k] = el.tagName === 'SELECT' ? el.value : typeof dv === 'boolean' ? el.checked : typeof dv === 'string' ? (el.value.trim() || dv) : el.value === '' || !isFinite(+el.value) ? dv : dv > 0 && +el.value <= 0 ? dv : Math.max(+el.value, 0); }
             ind.colors = Object.fromEntries(Object.entries(colors).map(([k, el]) => [k, el.value]));
             m.close(); this.rebuildIndicators(); this.saveState(); this.renderRightPanel();
           } },

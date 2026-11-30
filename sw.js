@@ -1,10 +1,10 @@
 /* tradingdesk service worker — app shell cache.
  * Network-first for the app's own files (so deploys show up immediately),
  * falling back to the cache when offline. Market data (Deriv / Binance) is never cached. */
-const CACHE = 'tradingdesk-shell-v1';
+const CACHE = 'tradingdesk-shell-v2';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/style.css',
-  'vendor/lightweight-charts.js', 'js/deriv.js', 'js/sources.js', 'js/indicators.js', 'js/icons.js', 'js/tools.js', 'js/drawings.js', 'js/app.js',
+  'vendor/lightweight-charts.js', 'js/deriv.js', 'js/sources.js', 'js/indicators.js', 'js/smc.js', 'js/icons.js', 'js/tools.js', 'js/drawings.js', 'js/app.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png',
 ];
 

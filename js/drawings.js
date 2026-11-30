@@ -802,6 +802,7 @@
 
       ctx.save();
       ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip();
+      this.drawIndShapes(ctx, W, H);
       if (!this.hidden) {
         for (const d of this.list) {
           if (!this.isVisible(d)) continue;
@@ -821,6 +822,54 @@
       ctx.restore();
       this.drawAxis(ctx, axisQueue, W, H, FW, FH);
       if (this.app.updateCountdown) this.app.updateCountdown();
+    }
+
+    // boxes / lines / labels / arrows produced by price-action indicators (non-interactive)
+    drawIndShapes(ctx, W, H) {
+      const shapes = this.app.indShapes;
+      if (!shapes || !shapes.length) return;
+      const font = (sz, w = 600) => `${w} ${sz}px ${FONT()}`;
+      const tx = (t) => (t == null ? W + 2 : this.timeToX(t));
+      for (const s of shapes) {
+        if (s.k === 'box') {
+          const x1 = tx(s.t1), x2 = tx(s.t2), y1 = this.priceToY(s.p1), y2 = this.priceToY(s.p2);
+          if ([x1, x2, y1, y2].some((v) => v == null) || x2 < 0 || x1 > W) continue;
+          const l = Math.min(x1, x2), r = Math.max(x1, x2), t = Math.min(y1, y2), b = Math.max(y1, y2);
+          if (s.fill) { ctx.fillStyle = s.fill; ctx.fillRect(l, t, Math.max(1, r - l), Math.max(1, b - t)); }
+          if (s.border) { ctx.strokeStyle = s.border; ctx.lineWidth = 1; ctx.setLineDash(dashArr(s.dash || 0)); ctx.strokeRect(l + 0.5, t + 0.5, Math.max(1, r - l - 1), Math.max(1, b - t - 1)); ctx.setLineDash([]); }
+          if (s.text && r - l > 26 && b - t > 9) {
+            ctx.font = font(10); ctx.fillStyle = s.textColor || '#787b86'; ctx.textBaseline = s.textTop ? 'top' : 'middle'; ctx.textAlign = 'right';
+            const xr = Math.min(r, W) - 4;
+            ctx.fillText(s.text, xr, s.textTop ? t + 3 : (t + b) / 2);
+          }
+        } else if (s.k === 'line') {
+          const x1 = tx(s.t1), x2 = tx(s.t2), y1 = this.priceToY(s.p1), y2 = this.priceToY(s.p2);
+          if ([x1, x2, y1, y2].some((v) => v == null) || Math.max(x1, x2) < 0 || Math.min(x1, x2) > W) continue;
+          ctx.strokeStyle = s.color; ctx.lineWidth = s.width || 1; ctx.setLineDash(dashArr(s.dash || 0));
+          ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); ctx.setLineDash([]);
+          if (s.text) {
+            ctx.font = font(10); ctx.fillStyle = s.textColor || s.color; ctx.textAlign = 'center'; ctx.textBaseline = s.below ? 'top' : 'bottom';
+            ctx.fillText(s.text, (Math.max(0, x1) + Math.min(W, x2)) / 2, (y1 + y2) / 2 + (s.below ? 2 : -2));
+          }
+        } else if (s.k === 'label') {
+          const x = this.timeToX(s.t), y = this.priceToY(s.p);
+          if (x == null || y == null || x < -20 || x > W + 20) continue;
+          ctx.font = font(10, 700);
+          const w = ctx.measureText(s.text).width + 8, hgt = 15, up = s.pos !== 'below';
+          const by = up ? y - 6 - hgt : y + 6;
+          ctx.fillStyle = s.color;
+          ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(x - w / 2, by, w, hgt, 3); else ctx.rect(x - w / 2, by, w, hgt); ctx.fill();
+          ctx.beginPath(); ctx.moveTo(x - 3, up ? by + hgt : by); ctx.lineTo(x + 3, up ? by + hgt : by); ctx.lineTo(x, up ? by + hgt + 3 : by - 3); ctx.fill();
+          ctx.fillStyle = s.textColor || '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(s.text, x, by + hgt / 2 + 0.5);
+        } else if (s.k === 'arrow') {
+          const x = this.timeToX(s.t), y = this.priceToY(s.p);
+          if (x == null || y == null || x < -10 || x > W + 10) continue;
+          const up = s.dir === 'up', y0 = up ? y + 6 : y - 6, d = up ? 1 : -1;
+          ctx.fillStyle = s.color;
+          ctx.beginPath(); ctx.moveTo(x, y0); ctx.lineTo(x + 6, y0 + 8 * d); ctx.lineTo(x + 2, y0 + 8 * d); ctx.lineTo(x + 2, y0 + 15 * d); ctx.lineTo(x - 2, y0 + 15 * d); ctx.lineTo(x - 2, y0 + 8 * d); ctx.lineTo(x - 6, y0 + 8 * d); ctx.closePath(); ctx.fill();
+        }
+      }
     }
 
     drawOne(ctx, d, sel, hov, axisQueue) {
