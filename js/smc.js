@@ -4,6 +4,8 @@
  *   line  {k:'line', t1, t2|null, p1, p2, color, width, dash, text, textColor}
  *   label {k:'label', t, p, text, color, textColor, pos:'above'|'below'}
  *   arrow {k:'arrow', t, p, dir:'up'|'down', color}
+ *   candle {k:'candle', t, high, low, color, fill, dash}  — outline around one bar
+ *   any shape may carry signal {id, at, name, text} — a confirmed event that can raise an alert
  */
 (function () {
   const { DEFS } = TD.Indicators;
@@ -268,6 +270,115 @@
             if (!dn && b[i].close < lo) { dn = true; shapes.push({ k: 'arrow', t: b[i].time, p: b[i].high, dir: 'down', color: c.colors.down }); }
             if (up && dn) break;
           }
+        }
+      }
+      return { shapes };
+    },
+  };
+  /* ---------- Liquidity sweeps: a wick takes a level, the candle closes back ---------- */
+  DEFS.sweep = {
+    name: 'Liquidity Sweep', short: 'Sweep', overlay: true, shapes: true, category: 'Smart Money',
+    params: { mode: 'Swing high/low', swingLength: 5, showLevels: true, maxShown: 20, alertOnSweep: false },
+    paramOptions: { mode: ['Swing high/low', 'Previous candle'] },
+    legendParams: ['mode'],
+    plots: [{ key: 'bull', title: 'Sell-side sweep (bullish)', color: '#089981' }, { key: 'bear', title: 'Buy-side sweep (bearish)', color: '#F23645' }],
+    calc(b, p, c) {
+      const n = b.length, start = Math.max(1, n - LOOKBACK), out = [];
+      if (p.mode === 'Previous candle') {
+        for (let i = start; i < n; i++) {
+          const q = b[i - 1], x = b[i];
+          if (x.high > q.high && x.close < q.high) out.push({ dir: -1, i, level: q.high, from: i - 1 });
+          if (x.low < q.low && x.close > q.low) out.push({ dir: 1, i, level: q.low, from: i - 1 });
+        }
+      } else {
+        const len = Math.max(1, +p.swingLength);
+        const piv = pivots(b, len).filter((q) => q.i >= start - 300);
+        let highs = [], lows = [], pi = 0;
+        for (let i = start; i < n; i++) {
+          while (pi < piv.length && piv[pi].i + len <= i) { const q = piv[pi++]; (q.type === 'H' ? highs : lows).push(q); }
+          const x = b[i];
+          let hit = null;
+          highs = highs.filter((q) => { if (x.high <= q.price) return true; if (x.close < q.price && (!hit || q.price > hit.price)) hit = q; return false; });
+          if (hit) out.push({ dir: -1, i, level: hit.price, from: hit.i });
+          hit = null;
+          lows = lows.filter((q) => { if (x.low >= q.price) return true; if (x.close > q.price && (!hit || q.price < hit.price)) hit = q; return false; });
+          if (hit) out.push({ dir: 1, i, level: hit.price, from: hit.i });
+          if (highs.length > 40) highs = highs.slice(-40);
+          if (lows.length > 40) lows = lows.slice(-40);
+        }
+      }
+      const shapes = [];
+      for (const w of out.slice(-Math.max(1, +p.maxShown))) {
+        const col = w.dir > 0 ? c.colors.bull : c.colors.bear, live = w.i === n - 1, x = b[w.i];
+        if (p.showLevels) shapes.push({ k: 'line', t1: b[w.from].time, t2: x.time, p1: w.level, p2: w.level, color: A(col, live ? 0.5 : 0.85), width: 1, dash: 2 });
+        shapes.push({ k: 'candle', t: x.time, high: x.high, low: x.low, color: col, fill: A(col, live ? 0.08 : 0.16), dash: live ? 2 : 0 });
+        shapes.push({ k: 'label', t: x.time, p: w.dir > 0 ? x.low : x.high, text: live ? 'Sweep?' : 'Sweep', color: A(col, live ? 0.55 : 1), pos: w.dir > 0 ? 'below' : 'above',
+          signal: live ? null : { id: `sw:${x.time}:${w.dir}`, at: w.i, name: `${w.dir > 0 ? 'sell-side (low)' : 'buy-side (high)'} liquidity sweep`, text: `Swept ${w.level} and closed back at ${x.close}` } });
+      }
+      return { shapes };
+    },
+  };
+
+  /* ---------- CRT (Candle Range Theory): candle 2 sweeps candle 1's high/low and closes back inside ---------- */
+  const TF_SEC = { Chart: 0, '15m': 900, '30m': 1800, '1h': 3600, '4h': 14400, '1D': 86400, '1W': 604800 };
+  DEFS.crt = {
+    name: 'CRT Sweeps (Candle Range Theory)', short: 'CRT', overlay: true, shapes: true, category: 'Smart Money',
+    params: { timeframe: '4h', requireCloseInside: true, showTarget: true, hideCompleted: false, maxShown: 6, alertOnCRT: false },
+    paramOptions: { timeframe: Object.keys(TF_SEC) },
+    legendParams: ['timeframe'],
+    plots: [{ key: 'bull', title: 'Bullish CRT', color: '#089981' }, { key: 'bear', title: 'Bearish CRT', color: '#F23645' }, { key: 'range', title: 'CRT range', color: '#787B86' }],
+    calc(b, p, c) {
+      const n = b.length;
+      if (!n) return { shapes: [] };
+      let tf = TF_SEC[p.timeframe] || 0;
+      if (tf && tf < c.iv) return { shapes: [], note: `CRT ${p.timeframe} needs a lower chart timeframe` };
+      if (tf <= c.iv) tf = 0;
+      // build the (higher-timeframe) candles, remembering which chart bars they cover
+      const H = [];
+      const bucket = (t) => (tf === 604800 ? Math.floor((t - 345600) / tf) * tf + 345600 : Math.floor(t / tf) * tf); // weeks start Monday
+      for (let i = Math.max(0, n - LOOKBACK * 2); i < n; i++) {
+        const x = b[i], k = tf ? bucket(x.time) : x.time, h = H[H.length - 1];
+        if (h && h.t === k) {
+          h.close = x.close; h.i1 = i;
+          if (x.high > h.high) { h.high = x.high; h.iHi = i; }
+          if (x.low < h.low) { h.low = x.low; h.iLo = i; }
+        } else H.push({ t: k, open: x.open, high: x.high, low: x.low, close: x.close, i0: i, i1: i, iHi: i, iLo: i });
+      }
+      const sigs = [];
+      for (let k = 1; k < H.length; k++) {
+        const c1 = H[k - 1], c2 = H[k];
+        const inside = (v) => !p.requireCloseInside || (v < c1.high && v > c1.low);
+        const bull = c2.low < c1.low && c2.close > c1.low && inside(c2.close);
+        const bear = c2.high > c1.high && c2.close < c1.high && inside(c2.close);
+        if (bull && bear) continue; // engulfing both sides — no bias
+        if (bull || bear) sigs.push({ dir: bull ? 1 : -1, c1, c2, live: k === H.length - 1 });
+      }
+      const shapes = [];
+      const endT = (i) => (i + 1 < n ? b[i + 1].time : b[i].time + c.iv);
+      // outcome: target = opposite side of candle 1; done when hit, failed when price closes beyond the sweep extreme
+      for (const s of sigs) {
+        const ext = s.dir > 0 ? s.c2.low : s.c2.high, tgt = s.dir > 0 ? s.c1.high : s.c1.low;
+        s.hit = s.fail = null;
+        for (let j = s.c2.i1 + 1; j < n; j++) {
+          if (s.dir > 0 ? b[j].high >= tgt : b[j].low <= tgt) { s.hit = j; break; }
+          if (s.dir > 0 ? b[j].close < ext : b[j].close > ext) { s.fail = j; break; }
+        }
+      }
+      const shown = sigs.filter((s) => !p.hideCompleted || (s.hit == null && s.fail == null));
+      for (const s of shown.slice(-Math.max(1, +p.maxShown))) {
+        const { c1, c2, dir, live } = s, col = dir > 0 ? c.colors.bull : c.colors.bear, rc = c.colors.range;
+        const t0 = b[c1.i0].time, tEnd = endT(c2.i1);
+        shapes.push({ k: 'box', t1: t0, t2: tEnd, p1: c1.high, p2: c1.low, fill: A(rc, 0.07), border: A(rc, 0.55), dash: 2, text: live ? 'CRT?' : 'CRT', textColor: col, textTop: true });
+        const swept = dir > 0 ? c1.low : c1.high, ext = dir > 0 ? c2.low : c2.high, iExt = dir > 0 ? c2.iLo : c2.iHi;
+        shapes.push({ k: 'line', t1: b[c2.i0].time, t2: b[iExt].time, p1: swept, p2: swept, color: col, width: 1.5, text: 'Swept', textColor: col, below: dir > 0 });
+        shapes.push({ k: 'candle', t: b[iExt].time, high: b[iExt].high, low: b[iExt].low, color: col, fill: A(col, live ? 0.08 : 0.18), dash: live ? 2 : 0 });
+        shapes.push({ k: 'arrow', t: b[iExt].time, p: ext, dir: dir > 0 ? 'up' : 'down', color: A(col, live ? 0.5 : 1),
+          signal: live ? null : { id: `crt:${p.timeframe}:${c2.t}:${dir}`, at: c2.i1, name: `${dir > 0 ? 'bullish' : 'bearish'} CRT (${p.timeframe})`, text: `Candle swept the ${dir > 0 ? 'low' : 'high'} ${swept} and closed back inside · target ${dir > 0 ? c1.high : c1.low}` } });
+        if (p.showTarget) {
+          const tgt = dir > 0 ? c1.high : c1.low, { hit, fail } = s;
+          const j = hit ?? fail;
+          shapes.push({ k: 'line', t1: tEnd, t2: j != null ? b[j].time : null, p1: tgt, p2: tgt, color: A(col, fail != null ? 0.35 : 0.9), width: 1, dash: 1,
+            text: hit != null ? 'Target ✓' : fail != null ? 'Failed' : 'Target', textColor: col, below: dir < 0 });
         }
       }
       return { shapes };

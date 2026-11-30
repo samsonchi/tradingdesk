@@ -862,6 +862,14 @@
           ctx.beginPath(); ctx.moveTo(x - 3, up ? by + hgt : by); ctx.lineTo(x + 3, up ? by + hgt : by); ctx.lineTo(x, up ? by + hgt + 3 : by - 3); ctx.fill();
           ctx.fillStyle = s.textColor || '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
           ctx.fillText(s.text, x, by + hgt / 2 + 0.5);
+        } else if (s.k === 'candle') {
+          const x = this.timeToX(s.t), y1 = this.priceToY(s.high), y2 = this.priceToY(s.low);
+          if (x == null || y1 == null || y2 == null || x < -20 || x > W + 20) continue;
+          let bs = 6; try { bs = this.app.chart.timeScale().options().barSpacing || 6; } catch { /* */ }
+          const w = Math.max(5, bs * 0.95), pad = 3;
+          ctx.fillStyle = s.fill; ctx.fillRect(x - w / 2, y1 - pad, w, y2 - y1 + pad * 2);
+          ctx.strokeStyle = s.color; ctx.lineWidth = 1.2; ctx.setLineDash(dashArr(s.dash || 0));
+          ctx.strokeRect(x - w / 2 + 0.5, y1 - pad + 0.5, w - 1, y2 - y1 + pad * 2 - 1); ctx.setLineDash([]);
         } else if (s.k === 'arrow') {
           const x = this.timeToX(s.t), y = this.priceToY(s.p);
           if (x == null || y == null || x < -10 || x > W + 10) continue;

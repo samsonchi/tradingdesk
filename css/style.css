@@ -850,3 +850,10 @@ kbd { font-family: inherit; font-size: 12px; background: var(--tag-bg); border: 
   .install-pop { left: auto; right: 70px; bottom: 54px; width: 380px; }
   #toasts { bottom: 56px; right: 70px; left: auto; }
 }
+
+/* mobile alerts: chart-bar badge + crosshair "+" on the price scale */
+.m-alert-count { position: absolute; top: 6px; right: 6px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: #ff9800; color: #000; font-size: 10px; font-weight: 700; font-style: normal; line-height: 16px; text-align: center; }
+#m-alert { position: relative; }
+.m-xh-add { position: absolute; z-index: 9; width: 28px; height: 28px; border-radius: 50%; background: #131722; color: #fff; display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 8px rgba(0,0,0,.35); }
+.m-xh-add svg { width: 20px; height: 20px; }
+.m-xh-add.hidden { display: none !important; }

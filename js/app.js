@@ -825,7 +825,11 @@
         const ctx = { iv: this.intervalSec(), colors: Object.fromEntries(e.def.plots.map((pl) => [pl.key, (e.ind.colors && e.ind.colors[pl.key]) || pl.color])) };
         try { res = e.def.calc(bars, e.ind.params, ctx); } catch (err) { console.error(err); continue; }
         e.res = res;
-        if (e.def.shapes) { e.shapeLen = bars.length; e.shapeAt = Date.now(); if (e.ind.params.alertOnTouch) this.checkZoneTouches(e, bars); else e.touch = null; }
+        if (e.def.shapes) {
+          e.shapeLen = bars.length; e.shapeAt = Date.now();
+          if (e.ind.params.alertOnTouch) this.checkZoneTouches(e, bars); else e.touch = null;
+          if (e.ind.params.alertOnSweep || e.ind.params.alertOnCRT) this.checkSignals(e, bars); else e.sig = null;
+        }
         for (const p of e.plots) {
           const arr = res[p.pl.key], colors = p.pl.colorKey ? res[p.pl.colorKey] : null;
           const point = (i) => {
@@ -872,13 +876,44 @@
       }
     },
 
+    /* Alert on new confirmed events (liquidity sweep, CRT) — only those that appear while watching, never history. */
+    checkSignals(e, bars) {
+      if (this.replay.active || !e.res || !e.res.shapes) return;
+      const sym = this.state.symbol, key = `${sym}|${this.state.interval}|${e.ind.id}|${JSON.stringify(e.ind.params)}`;
+      const sigs = e.res.shapes.map((s) => s.signal).filter(Boolean);
+      if (!e.sig || e.sig.key !== key) { e.sig = { key, seen: new Set(sigs.map((g) => g.id)) }; return; }
+      const fired = (this.state.zoneFired = this.state.zoneFired || []);
+      for (const g of sigs) {
+        if (e.sig.seen.has(g.id)) continue;
+        e.sig.seen.add(g.id);
+        if (g.at < bars.length - 3) continue; // only the candle(s) that just closed
+        const fid = `${sym}|${this.state.interval}|${g.id}`;
+        if (fired.includes(fid)) continue;
+        fired.push(fid); if (fired.length > 500) fired.splice(0, fired.length - 500);
+        const d = this.decimals(sym);
+        const text = g.text.replace(/-?\d+\.\d+(e-?\d+)?/g, (m) => fmtNum(+m, d));
+        this.notifyAlert(`${shortCode(sym)} ${this.iv().short}: ${g.name}`, text);
+        this.saveState();
+      }
+    },
+
     notifyAlert(title, text) {
       this.log('alert', title, text);
       toast(`⏰ <b>${esc(title)}</b><br/>${esc(text)}`, 'alert', 9000);
       beep();
-      if ('Notification' in window && Notification.permission === 'granted') {
-        try { new Notification(`tradingdesk — ${title}`, { body: text, icon: 'icons/icon-192.png' }); } catch { /* */ }
-      }
+      this.systemNotify(`tradingdesk — ${title}`, text);
+    },
+
+    // Android Chrome only allows notifications through the service worker; desktop accepts both
+    async systemNotify(title, body) {
+      if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+      if (!('Notification' in window) || Notification.permission !== 'granted') return;
+      const opts = { body, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', tag: 'td-' + Date.now(), vibrate: [200, 100, 200] };
+      try {
+        const reg = navigator.serviceWorker && (await navigator.serviceWorker.getRegistration());
+        if (reg && reg.showNotification) { await reg.showNotification(title, opts); return; }
+      } catch { /* fall through */ }
+      try { new Notification(title, opts); } catch { /* not allowed here */ }
     },
 
     indLabel(e) {
@@ -988,6 +1023,7 @@
     onCrosshair(p) {
       const xh = !!(p && p.point && p.logical != null);
       if (xh !== this._xh) { this._xh = xh; $('#app').classList.toggle('xhair', xh); }
+      if (this.mobile) this.placeCrosshairPlus(p);
       if (this.replay.selecting) this.moveReplayLine(p.point ? p.point.x : null);
       if (!p || p.logical == null || !p.point) {
         this.crosshairIdx = null; this.updateLegend(); this.updateIndicatorValues(); return;
@@ -997,6 +1033,72 @@
       this.updateLegend(this.crosshairIdx);
       this.updateIndicatorValues(this.crosshairIdx);
       if (this.mobile) $('#m-ohlc').innerHTML = $('#lg-ohlc').innerHTML;
+    },
+
+    // TradingView-style "+" on the price scale while the crosshair is out (mobile)
+    placeCrosshairPlus(p) {
+      const btn = $('#m-xh-add');
+      if (!btn) return;
+      clearTimeout(this._xhHide);
+      if (p && p.point && this.mainSeries) {
+        const price = this.mainSeries.coordinateToPrice(p.point.y);
+        if (price == null) return;
+        this._xhPrice = price;
+        const hostTop = this.chartHost.offsetTop, W = this.chart.timeScale().width();
+        btn.style.left = W - 34 + 'px';
+        btn.style.top = hostTop + p.point.y - 14 + 'px';
+        btn.classList.remove('hidden');
+      } else {
+        this._xhHide = setTimeout(() => btn.classList.add('hidden'), 3500);   // keep it tappable for a moment
+      }
+    },
+
+    // Alerts sheet (mobile): list, toggle, delete, create
+    openAlertsSheet() {
+      this.openSheet((sheet, close) => {
+        sheet.appendChild(h('<h2>Alerts</h2>'));
+        const tabs = h('<div class="tabs"></div>'), body = h('<div class="scroll"></div>');
+        sheet.append(tabs, body);
+        let tab = 'alerts';
+        const draw = () => {
+          tabs.innerHTML = '';
+          [['alerts', `Alerts (${this.state.alerts.filter((a) => a.active).length})`], ['log', 'Log']].forEach(([id, name]) => { const b = h(`<button class="${id === tab ? 'on' : ''}">${name}</button>`); b.onclick = () => { tab = id; draw(); }; tabs.appendChild(b); });
+          const add = h(`<button>+ Alert on ${esc(shortCode(this.state.symbol))}</button>`); add.onclick = () => { close(); this.openAlertDialog(); }; tabs.appendChild(add);
+          body.innerHTML = '';
+          if (tab === 'alerts') {
+            if (!this.state.alerts.length) body.appendChild(h(`<div class="empty" style="padding:14px 4px">No alerts yet.<br/><br/>Tap “+ Alert”, or hold the chart and tap <b>+</b> on the price scale to set one at that price.<br/><br/>Zone alerts: open FVG / Order Blocks / Breaker Blocks settings and tick <b>Alert On Touch</b>.</div>`));
+            for (const a of this.state.alerts.slice().reverse()) {
+              const d = this.decimals(a.symbol);
+              const row = h(`<div class="mwl-row"><span class="ic">${this.symIcon(a.symbol, 32)}</span>
+                <div class="mid"><b>${esc(shortCode(a.symbol))} · ${esc(this.condLabel(a.cond))} ${fmtNum(a.price, d)}</b><small>${esc(a.message || '')}${a.trigger === 'every' ? ' · every time' : ''}</small></div>
+                <div class="rt"><button class="tg mini-btn" style="color:${a.active ? '#22ab94' : '#9e9e9e'};border-color:#3a3a3a">${a.active ? 'Active' : a.firedAt ? 'Triggered' : 'Stopped'}</button></div>
+                <button class="rm" title="Delete" style="width:36px;height:36px;color:#9e9e9e;display:flex;align-items:center;justify-content:center"><span data-i="trash"></span></button></div>`);
+              row.querySelector('.tg').onclick = (e) => { e.stopPropagation(); a.active = !a.active; if (a.active) a.firedAt = null; this.saveState(); this.syncTickSubs(); this.refreshPriceLines(); this.updateAlertBadge(); draw(); };
+              row.querySelector('.rm').onclick = (e) => { e.stopPropagation(); this.state.alerts = this.state.alerts.filter((x) => x !== a); this.saveState(); this.syncTickSubs(); this.refreshPriceLines(); this.updateAlertBadge(); draw(); };
+              row.onclick = () => { close(); this.loadSymbol(a.symbol); };
+              body.appendChild(row);
+            }
+          } else {
+            const log = this.state.alertLog.slice().reverse();
+            if (!log.length) body.appendChild(h('<div class="empty" style="padding:14px 4px">Triggered alerts will appear here.</div>'));
+            log.forEach((l) => body.appendChild(h(`<div class="mwl-row"><span class="ic" style="color:#ff9800"><span data-i="${l.kind === 'order' ? 'trade' : 'alarm'}"></span></span><div class="mid"><b style="font-size:15px">${esc(l.title)}</b><small>${esc(l.text || '')} · ${fmtTime(l.time)}</small></div></div>`)));
+          }
+          if (!('Notification' in window) || Notification.permission !== 'granted') {
+            const n = h('<button class="foot" style="font-size:14px;font-weight:600;color:#2962ff"><span data-i="bell"></span>Turn on notifications</button>');
+            n.onclick = async () => { if ('Notification' in window) { const r = await Notification.requestPermission(); toast(r === 'granted' ? 'Notifications on' : 'Notifications blocked — allow them in your browser settings', r === 'granted' ? '' : 'err'); draw(); } else toast('This browser cannot show notifications', 'err'); };
+            body.appendChild(n);
+          }
+          TD.hydrateIcons(sheet);
+        };
+        draw();
+      });
+    },
+
+    updateAlertBadge() {
+      const el = $('#m-alert-count');
+      if (!el) return;
+      const n = this.state.alerts.filter((a) => a.active).length;
+      el.textContent = n; el.classList.toggle('hidden', !n);
     },
 
     onChartClick(p) {
@@ -1340,7 +1442,7 @@
           { label: 'Ok', cls: 'primary', onClick: (m) => {
             for (const [k, el] of Object.entries(inputs)) { const dv = def.params[k]; ind.params[k] = el.tagName === 'SELECT' ? el.value : typeof dv === 'boolean' ? el.checked : typeof dv === 'string' ? (el.value.trim() || dv) : el.value === '' || !isFinite(+el.value) ? dv : dv > 0 && +el.value <= 0 ? dv : Math.max(+el.value, 0); }
             ind.colors = Object.fromEntries(Object.entries(colors).map(([k, el]) => [k, el.value]));
-            if (ind.params.alertOnTouch && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+            if ((ind.params.alertOnTouch || ind.params.alertOnSweep || ind.params.alertOnCRT) && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission();
             m.close(); this.rebuildIndicators(); this.saveState(); this.renderRightPanel();
           } },
         ],
@@ -2315,6 +2417,7 @@
     },
 
     updateMobileNav() {
+      this.updateAlertBadge();
       const nav = $('#mobile-nav');
       if (!nav) return;
       const active = this.state.bottomOpen ? 'trade' : this.state.rightOpen ? (['watchlist', 'hotlist'].includes(this.state.rightPanel) ? this.state.rightPanel : 'menu') : 'chart';
@@ -2454,6 +2557,16 @@
       $('#m-cur').onclick = () => this.openSymbolSheet();
       $('#m-draw').onclick = () => this.openDrawingsSheet();
       $('#m-trade').onclick = () => this.setMobileTab('trade');
+      $('#m-alert').onclick = () => this.openAlertsSheet();
+      $('#m-xh-add').onclick = () => {
+        const price = this._xhPrice; if (price == null) return;
+        $('#m-xh-add').classList.add('hidden');
+        openMenu($('#m-xh-add'), [
+          { title: this.formatPrice(price) },
+          { label: `Add alert at ${this.formatPrice(price)}`, icon: 'alarm', onClick: () => this.openAlertDialog(price) },
+          { label: 'Draw horizontal line here', icon: 'hline', onClick: () => { const dr = this.drawings; dr.snapshot(); const d = dr.newDrawing('hline', { t: this.displayBars.length ? this.displayBars[this.displayBars.length - 1].time : 0, p: price }); this.currentDrawings().push(d); dr.selectedId = d.id; dr.commit(); this.onSelectDrawing(d); } },
+        ]);
+      };
       $('#m-chart-more').onclick = () => this.openHubSheet();
       $('#m-undo').onclick = () => this.drawings.undo();
       $('#m-redo').onclick = () => this.drawings.redo();
@@ -3116,7 +3229,7 @@
         <label>Value</label><input type="number" step="any" id="al-price" value="${p.toFixed(d)}"/>
         <label>Trigger</label><div class="seg" id="al-trig"><button data-v="once" class="active">Only once</button><button data-v="every">Every time</button></div>
         <label>Message</label><input id="al-msg" value="${esc(shortCode(sym))} Crossing ${p.toFixed(d)}"/>
-        <label>Notifications</label><div style="display:flex;gap:16px;align-items:center"><label style="display:flex;gap:6px;align-items:center;color:var(--text)"><input type="checkbox" id="al-pop" checked/> Popup</label><label style="display:flex;gap:6px;align-items:center;color:var(--text)"><input type="checkbox" id="al-snd" checked/> Sound</label><label style="display:flex;gap:6px;align-items:center;color:var(--text)"><input type="checkbox" id="al-push"/> Browser</label></div>
+        <label>Notifications</label><div style="display:flex;gap:16px;align-items:center"><label style="display:flex;gap:6px;align-items:center;color:var(--text)"><input type="checkbox" id="al-pop" checked/> Popup</label><label style="display:flex;gap:6px;align-items:center;color:var(--text)"><input type="checkbox" id="al-snd" checked/> Sound</label><label style="display:flex;gap:6px;align-items:center;color:var(--text)"><input type="checkbox" id="al-push" ${('Notification' in window && Notification.permission !== 'denied') ? 'checked' : ''}/> Browser</label></div>
       </div></div>`);
       let trig = 'once';
       $$('#al-trig button', body).forEach((b) => (b.onclick = () => { $$('#al-trig button', body).forEach((x) => x.classList.remove('active')); b.classList.add('active'); trig = b.dataset.v; }));
@@ -3131,7 +3244,7 @@
           if (push && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission();
           this.state.alerts.push({ id: uid(), symbol: sym, cond: $('#al-cond', body).value, price, trigger: trig, message: $('#al-msg', body).value, popup: $('#al-pop', body).checked, sound: $('#al-snd', body).checked, push, active: true, created: Math.floor(Date.now() / 1000) });
           m.close();
-          this.saveState(); this.syncTickSubs(); this.refreshPriceLines();
+          this.saveState(); this.syncTickSubs(); this.refreshPriceLines(); this.updateAlertBadge();
           if (this.state.rightPanel === 'alerts') this.renderRightPanel();
           toast(`Alert created on ${shortCode(sym)}`);
         } }],
@@ -3160,10 +3273,10 @@
         this.log('alert', `Alert: ${shortCode(sym)} ${this.condLabel(a.cond)} ${fmtNum(v, this.decimals(sym))}`, text);
         if (a.popup !== false) toast(`⏰ <b>${esc(shortCode(sym))}</b>&nbsp;${esc(text)}`, 'alert', 8000);
         if (a.sound !== false) beep();
-        if (a.push && 'Notification' in window && Notification.permission === 'granted') { try { new Notification(`tradingdesk alert — ${shortCode(sym)}`, { body: text }); } catch { /* */ } }
+        if (a.push) this.systemNotify(`tradingdesk alert — ${shortCode(sym)}`, text); else if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
       }
       if (changed) {
-        this.saveState(); this.refreshPriceLines(); this.syncTickSubs();
+        this.saveState(); this.refreshPriceLines(); this.syncTickSubs(); this.updateAlertBadge();
         if (this.state.rightPanel === 'alerts') this.renderRightPanel();
       }
     },
