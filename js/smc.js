@@ -41,7 +41,7 @@
   /* ---------- Fair Value Gaps ---------- */
   DEFS.fvg = {
     name: 'Fair Value Gap (FVG)', short: 'FVG', overlay: true, shapes: true, category: 'Smart Money',
-    params: { showBullish: true, showBearish: true, extendUntilFilled: true, hideFilled: true, minSizePct: 0, maxShown: 30 },
+    params: { showBullish: true, showBearish: true, extendUntilFilled: true, hideFilled: true, minSizePct: 0, maxShown: 30, alertOnTouch: false },
     legendParams: [],
     plots: [{ key: 'bull', title: 'Bullish FVG', color: '#089981' }, { key: 'bear', title: 'Bearish FVG', color: '#F23645' }],
     calc(b, p, c) {
@@ -68,7 +68,8 @@
         shapes: shapes.slice(-Math.max(1, +p.maxShown)).map((g) => {
           const col = g.dir > 0 ? c.colors.bull : c.colors.bear;
           const t2 = g.end != null ? b[g.end].time : p.extendUntilFilled ? null : b[Math.min(n - 1, g.i0 + 12)].time;
-          return { k: 'box', t1: b[g.i0].time, t2, p1: g.top, p2: g.bot, fill: A(col, g.end != null ? 0.08 : 0.2), border: A(col, 0.5), text: 'FVG', textColor: col };
+          return { k: 'box', t1: b[g.i0].time, t2, p1: g.top, p2: g.bot, fill: A(col, g.end != null ? 0.08 : 0.2), border: A(col, 0.5), text: 'FVG', textColor: col,
+            zone: { id: `fvg:${b[g.i0].time}:${g.dir}`, name: `${g.dir > 0 ? 'bullish' : 'bearish'} FVG`, top: g.top, bot: g.bot, active: g.end == null, from: g.i0 + 2 } };
         }),
       };
     },
@@ -112,7 +113,7 @@
 
   DEFS.orderblocks = {
     name: 'Order Blocks', short: 'OB', overlay: true, shapes: true, category: 'Smart Money',
-    params: { swingLength: 10, maxBullish: 3, maxBearish: 3, showBroken: false },
+    params: { swingLength: 10, maxBullish: 3, maxBearish: 3, showBroken: false, alertOnTouch: false },
     legendParams: ['swingLength'],
     plots: [{ key: 'bull', title: 'Bullish OB', color: '#2962FF' }, { key: 'bear', title: 'Bearish OB', color: '#FF9800' }],
     calc(b, p, c) {
@@ -121,7 +122,8 @@
       return {
         shapes: [...pick(1, p.maxBullish), ...pick(-1, p.maxBearish)].map((o) => {
           const col = o.dir > 0 ? c.colors.bull : c.colors.bear;
-          return { k: 'box', t1: b[o.i0].time, t2: o.broken != null ? b[o.broken].time : null, p1: o.top, p2: o.bot, fill: A(col, o.broken != null ? 0.07 : 0.18), border: A(col, 0.7), text: o.dir > 0 ? 'Bull OB' : 'Bear OB', textColor: col };
+          return { k: 'box', t1: b[o.i0].time, t2: o.broken != null ? b[o.broken].time : null, p1: o.top, p2: o.bot, fill: A(col, o.broken != null ? 0.07 : 0.18), border: A(col, 0.7), text: o.dir > 0 ? 'Bull OB' : 'Bear OB', textColor: col,
+            zone: { id: `ob:${b[o.i0].time}:${o.dir}`, name: `${o.dir > 0 ? 'bullish' : 'bearish'} order block`, top: o.top, bot: o.bot, active: o.broken == null, from: o.iBreak + 1 } };
         }),
       };
     },
@@ -129,7 +131,7 @@
 
   DEFS.breakers = {
     name: 'Breaker Blocks', short: 'BB', overlay: true, shapes: true, category: 'Smart Money',
-    params: { swingLength: 10, maxBullish: 3, maxBearish: 3, showInvalidated: false },
+    params: { swingLength: 10, maxBullish: 3, maxBearish: 3, showInvalidated: false, alertOnTouch: false },
     legendParams: ['swingLength'],
     plots: [{ key: 'bull', title: 'Bullish breaker', color: '#089981' }, { key: 'bear', title: 'Bearish breaker', color: '#F23645' }],
     calc(b, p, c) {
@@ -140,7 +142,8 @@
       return {
         shapes: [...pick(1, p.maxBullish), ...pick(-1, p.maxBearish)].map((o) => {
           const col = o.bdir > 0 ? c.colors.bull : c.colors.bear;
-          return { k: 'box', t1: b[o.i0].time, t2: o.bbEnd != null ? b[o.bbEnd].time : null, p1: o.top, p2: o.bot, fill: A(col, o.bbEnd != null ? 0.06 : 0.16), border: A(col, 0.75), dash: 1, text: o.bdir > 0 ? 'Bull BB' : 'Bear BB', textColor: col };
+          return { k: 'box', t1: b[o.i0].time, t2: o.bbEnd != null ? b[o.bbEnd].time : null, p1: o.top, p2: o.bot, fill: A(col, o.bbEnd != null ? 0.06 : 0.16), border: A(col, 0.75), dash: 1, text: o.bdir > 0 ? 'Bull BB' : 'Bear BB', textColor: col,
+            zone: { id: `bb:${b[o.i0].time}:${o.bdir}`, name: `${o.bdir > 0 ? 'bullish' : 'bearish'} breaker block`, top: o.top, bot: o.bot, active: o.bbEnd == null, from: o.broken + 1 } };
         }),
       };
     },

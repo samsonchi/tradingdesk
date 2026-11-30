@@ -35,7 +35,38 @@
   }
 
   /* ============================== Deriv ============================== */
+  const TRANSIENT = new Set(['RequestTimeout', 'Timeout', 'Disconnected', 'RateLimit', 'InternalServerError', 'ServiceUnavailable']);
+  const isTransient = (err) => !!err && TRANSIENT.has(err.code);
+
   function DerivSource(api) {
+    // re-subscribe with back-off when Deriv's feed times out, instead of going silent
+    function resilient(req, onMsg, onTrouble) {
+      let sub = null, stopped = false, tries = 0, timer = null;
+      const start = () => {
+        if (stopped) return;
+        sub = api.subscribe(req, (m) => {
+          if (m.error && isTransient(m.error)) {
+            onTrouble && onTrouble(m.error);
+            sub && sub.unsubscribe();
+            const wait = Math.min(30000, 3000 * 2 ** tries++);
+            clearTimeout(timer); timer = setTimeout(start, wait);
+            return;
+          }
+          if (!m.error) tries = 0;
+          onMsg(m);
+        });
+      };
+      start();
+      return { unsubscribe() { stopped = true; clearTimeout(timer); sub && sub.unsubscribe(); } };
+    }
+    // retry one-off requests a few times on transient errors
+    async function retry(fn, attempts = 3) {
+      let last;
+      for (let i = 0; i < attempts; i++) {
+        try { return await fn(); } catch (e) { last = e; if (!isTransient(e)) throw e; await new Promise((r) => setTimeout(r, 1500 * (i + 1))); }
+      }
+      throw last;
+    }
     return {
       id: 'deriv', name: 'Deriv', exchange: 'Deriv', api,
       owns: (sym) => !String(sym).includes(':'),
@@ -50,27 +81,28 @@
           };
         });
       },
+      isTransient,
       async candles(sym, gran, { count = 1000, end = 'latest', start } = {}) {
-        const r = await api.candles(sym, gran, { count, end, start });
+        const r = await retry(() => api.candles(sym, gran, { count, end, start }));
         return normCandles(r.candles, gran);
       },
       async ticks(sym, count = 1000) {
-        const r = await api.request({ ticks_history: sym, style: 'ticks', count, end: 'latest' });
+        const r = await retry(() => api.request({ ticks_history: sym, style: 'ticks', count, end: 'latest' }));
         const { prices = [], times = [] } = r.history || {};
         return times.map((t, i) => ({ time: t, open: +prices[i], high: +prices[i], low: +prices[i], close: +prices[i] }));
       },
       subscribeCandles(sym, gran, onBar) {
-        return api.subscribe({ ticks_history: sym, style: 'candles', granularity: gran, count: 1, end: 'latest' }, (m) => {
+        return resilient({ ticks_history: sym, style: 'candles', granularity: gran, count: 1, end: 'latest' }, (m) => {
           if (m.error) return; // e.g. MarketIsClosed — history is already on screen
           if (m.candles) normCandles(m.candles, gran).forEach(onBar);
           if (m.ohlc) { const o = m.ohlc; onBar({ time: +o.open_time, open: +o.open, high: +o.high, low: +o.low, close: +o.close }); }
         });
       },
       subscribeTicks(sym, onTick) {
-        return api.subscribe({ ticks: sym }, (m) => { if (m.tick) onTick({ price: +m.tick.quote, epoch: m.tick.epoch }); });
+        return resilient({ ticks: sym }, (m) => { if (m.tick) onTick({ price: +m.tick.quote, epoch: m.tick.epoch }); });
       },
       subscribeQuote(sym, onQuote, onError) {
-        return api.subscribe({ ticks: sym }, (m) => {
+        return resilient({ ticks: sym }, (m) => {
           if (m.error) { onError && onError(m.error); return; }
           if (!m.tick) return;
           const t = m.tick;

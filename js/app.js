@@ -530,6 +530,7 @@
     },
 
     async loadData() {
+      clearTimeout(this.retryTimer);
       const token = ++this.loadToken;
       this.stopLive();
       this.exitReplay(true);
@@ -553,9 +554,25 @@
         }
       } catch (e) {
         if (token !== this.loadToken) return;
+        const src = this.src(sym);
+        if (src.isTransient && src.isTransient(e)) {
+          // the exchange's price feed is struggling (e.g. Deriv answering "RequestTimeout") — keep retrying
+          this.loadRetries = (this.loadRetries || 0) + 1;
+          let wait = Math.min(60, 5 * 2 ** Math.min(this.loadRetries - 1, 4));
+          const tick = () => {
+            if (token !== this.loadToken) return;
+            if (wait <= 0) { this.loadData(); return; }
+            this.showMsg(`<span class="spinner"></span><div><b>${esc(src.name)}'s price feed isn't responding</b><br/><span style="font-size:12px">Their server returned “${esc(e.message || e.code)}”. Retrying in ${wait}s… <a href="#" id="retry-now">Retry now</a></span></div>`);
+            const a = document.getElementById('retry-now'); if (a) a.onclick = (ev) => { ev.preventDefault(); this.loadData(); };
+            wait--; this.retryTimer = setTimeout(tick, 1000);
+          };
+          clearTimeout(this.retryTimer); tick();
+          return;
+        }
         this.showMsg(`⚠️ ${esc(e.message || e.code || 'Failed to load data')}`);
         return;
       }
+      this.loadRetries = 0;
       if (token !== this.loadToken) return;
       if (!this.raw.length) {
         this.showMsg(iv.tick ? 'No recent ticks — the market is closed. Pick a candle interval to see history.' : 'No data available for this interval.');
@@ -808,7 +825,7 @@
         const ctx = { iv: this.intervalSec(), colors: Object.fromEntries(e.def.plots.map((pl) => [pl.key, (e.ind.colors && e.ind.colors[pl.key]) || pl.color])) };
         try { res = e.def.calc(bars, e.ind.params, ctx); } catch (err) { console.error(err); continue; }
         e.res = res;
-        if (e.def.shapes) { e.shapeLen = bars.length; e.shapeAt = Date.now(); }
+        if (e.def.shapes) { e.shapeLen = bars.length; e.shapeAt = Date.now(); if (e.ind.params.alertOnTouch) this.checkZoneTouches(e, bars); else e.touch = null; }
         for (const p of e.plots) {
           const arr = res[p.pl.key], colors = p.pl.colorKey ? res[p.pl.colorKey] : null;
           const point = (i) => {
@@ -826,6 +843,42 @@
       this.indShapes = this.state.hideInd ? [] : this.indEntries.filter((e) => e.def.shapes && e.ind.visible !== false && e.res && e.res.shapes).flatMap((e) => e.res.shapes);
       if (this.drawings) this.drawings.dirty();
       if (this.crosshairIdx == null) this.updateIndicatorValues();
+    },
+
+    /* Alert when the live candle enters an FVG / order block / breaker zone.
+       Fires once per zone (on the first touch after the zone formed), only on live data, never for history. */
+    checkZoneTouches(e, bars) {
+      if (this.replay.active || !bars.length || !e.res || !e.res.shapes) return;
+      const sym = this.state.symbol, last = bars[bars.length - 1], n = bars.length;
+      const key = `${sym}|${this.state.interval}|${e.ind.id}`;
+      const fresh = !e.touch || e.touch.key !== key;
+      if (fresh) e.touch = { key, inside: new Map() };
+      const fired = (this.state.zoneFired = this.state.zoneFired || []);
+      for (const s of e.res.shapes) {
+        const z = s.zone;
+        if (!z || !z.active || n - 1 < z.from) continue;
+        const inside = last.low <= z.top && last.high >= z.bot;
+        const was = e.touch.inside.get(z.id);
+        e.touch.inside.set(z.id, inside);
+        if (fresh || was === undefined || !inside || was) continue;  // need a fresh outside → inside transition
+        const fid = `${sym}|${this.state.interval}|${z.id}`;
+        if (fired.includes(fid)) continue;
+        fired.push(fid); if (fired.length > 500) fired.splice(0, fired.length - 500);
+        const d = this.decimals(sym);
+        const title = `${shortCode(sym)} ${this.iv().short}: price touched ${z.name}`;
+        const text = `Zone ${fmtNum(z.bot, d)} – ${fmtNum(z.top, d)} · price ${fmtNum(last.close, d)}`;
+        this.notifyAlert(title, text);
+        this.saveState();
+      }
+    },
+
+    notifyAlert(title, text) {
+      this.log('alert', title, text);
+      toast(`⏰ <b>${esc(title)}</b><br/>${esc(text)}`, 'alert', 9000);
+      beep();
+      if ('Notification' in window && Notification.permission === 'granted') {
+        try { new Notification(`tradingdesk — ${title}`, { body: text, icon: 'icons/icon-192.png' }); } catch { /* */ }
+      }
     },
 
     indLabel(e) {
@@ -1287,6 +1340,7 @@
           { label: 'Ok', cls: 'primary', onClick: (m) => {
             for (const [k, el] of Object.entries(inputs)) { const dv = def.params[k]; ind.params[k] = el.tagName === 'SELECT' ? el.value : typeof dv === 'boolean' ? el.checked : typeof dv === 'string' ? (el.value.trim() || dv) : el.value === '' || !isFinite(+el.value) ? dv : dv > 0 && +el.value <= 0 ? dv : Math.max(+el.value, 0); }
             ind.colors = Object.fromEntries(Object.entries(colors).map(([k, el]) => [k, el.value]));
+            if (ind.params.alertOnTouch && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission();
             m.close(); this.rebuildIndicators(); this.saveState(); this.renderRightPanel();
           } },
         ],
