@@ -585,6 +585,115 @@
       return { shapes };
     },
   };
+  /* ---------- Engineered liquidity: repeated swing extremes ---------- */
+  function nearestPool(b, swings, atr, p, dir) {
+    // Work in signed prices so both sides use the same outward break rule.
+    const extreme = bar => dir > 0 ? bar.high : -bar.low;
+    const inside = bar => dir > 0 ? bar.low : -bar.high;
+    const last = b.length - 1, len = p.swingLength;
+    const balanced = p.mode === 'Balanced', strict = p.mode === 'Strict';
+    const required = strict ? 3 : 2;
+    const minMove = balanced ? 0.5 : strict ? 1.25 : 1;
+    const candidates = [];
+    const points = swings.filter(q => q.type === (dir > 0 ? 'H' : 'L') && q.i >= 14 && atr[q.i] > 0);
+    for (let k = 0; k < points.length - 1; k++) {
+      const start = points[k].i;
+      const tolerance = atr[start] * p.toleranceAtr;
+      let outer = extreme(b[start]), inner = outer, prev = start, count = 1;
+      let formed = null, approaching = false, highestTip = outer;
+      let pullback = Infinity, j = k + 1;
+      for (let i = start + 1; i <= last; i++) {
+        const tip = extreme(b[i]);
+        if (formed != null && tip > outer) { formed = null; break; }
+        highestTip = Math.max(highestTip, tip);
+        if (formed == null && (tip > inner + tolerance || dir * b[i].close > outer)) break;
+        if (points[j]?.i === i) {
+          j++;
+          if (i - prev >= 2 * len && Math.max(outer, tip) - Math.min(inner, tip) <= tolerance &&
+              Math.min(inner, tip) - pullback >= minMove * atr[i]) {
+            inner = Math.min(inner, tip);
+            outer = Math.max(outer, tip);
+            prev = i;
+            count++;
+            pullback = Infinity;
+          }
+        }
+        if (formed == null && count >= required && i === prev + len) {
+          // Confirm only after a retreat from the last test. No unfinished candles.
+          if (highestTip > outer || outer - dir * b[i].close < minMove * atr[i]) break;
+          formed = i;
+        }
+        // Wait for a return toward the pool after the rejection. Keep it visible once armed.
+        if (formed != null && i > formed && outer - dir * b[i].close <= 2 * atr[i] &&
+            dir * (b[i].close - b[i - len].close) > 0) approaching = true;
+        if (i > prev) pullback = Math.min(pullback, inside(b[i]));
+      }
+      if (formed == null || (!balanced && !approaching) || last - prev > p.maxAgeBars) continue;
+      const distance = (outer - dir * b[last].close) / atr[last];
+      if (distance <= 0 || distance > p.maxDistanceAtr) continue;
+      candidates.push({ start, count, formed, distance, level: dir * outer, inner: dir * inner });
+    }
+    return candidates.sort((a, b) => a.distance - b.distance || b.count - a.count || a.start - b.start)[0];
+  }
+
+  function activePools(bars, n, p) {
+    const offset = Math.max(0, n - Math.min(LOOKBACK, Math.floor(p.lookback)) - 14);
+    const result = [];
+    if (n - offset < 15 + 3 * p.swingLength) return result;
+    const b = bars.slice(offset, n), atr = priorAtr(b), swings = pivots(b, p.swingLength);
+    for (const dir of [1, -1]) {
+      if (!(dir > 0 ? p.showBuySide : p.showSellSide)) continue;
+      const pool = nearestPool(b, swings, atr, p, dir);
+      if (pool) result.push({ ...pool, dir, start: pool.start + offset, formed: pool.formed + offset });
+    }
+    return result;
+  }
+
+  DEFS.engineeredLiquidity = {
+    name: 'Engineered Liquidity', short: 'Liquidity', overlay: true, shapes: true, category: 'Smart Money',
+    params: { mode: 'High Quality', swingLength: 4, lookback: 240, toleranceAtr: 0.2,
+      maxAgeBars: 80, maxDistanceAtr: 5, showBuySide: true, showSellSide: true,
+      showTouches: true, showSweeps: true, sweepMemoryBars: 12, alertOnSweep: false },
+    paramOptions: { mode: ['Balanced', 'High Quality', 'Strict'] },
+    legendParams: ['mode'],
+    plots: [{ key: 'buy', title: 'Buy-side liquidity', color: '#D97706' },
+      { key: 'sell', title: 'Sell-side liquidity', color: '#00897B' }],
+    calc(bars, p, c) {
+      const n = bars.length - (c.live ? 1 : 0);
+      p = { ...p, swingLength: Math.max(2, Math.floor(p.swingLength)) };
+      const shapes = [];
+      for (const pool of activePools(bars, n, p)) {
+        const { dir, start, count, level, formed } = pool;
+        const tag = dir > 0 ? 'BSL' : 'SSL';
+        shapes.push({ k: 'line', t1: bars[start].time, t2: null, p1: level, p2: level, below: dir < 0,
+          dash: 2, width: 1.5, color: dir > 0 ? c.colors.buy : c.colors.sell,
+          text: tag + (p.showTouches ? ' · ' + count : ''),
+          pool: { side: tag, level, count, confirmed: bars[formed].time } });
+      }
+      // Only mark sweeps of a pool actually visible before the sweep candle opened.
+      const shown = new Set();
+      const memory = p.showSweeps ? Math.min(80, Math.floor(p.sweepMemoryBars)) : p.alertOnSweep ? 1 : 0;
+      for (let i = n - 1; i >= Math.max(0, n - memory) && shown.size < 2; i--) {
+        const bar = bars[i];
+        for (const { dir, level, inner, start } of activePools(bars, i, p)) {
+          const buy = dir > 0, tag = buy ? 'BSL' : 'SSL';
+          if (shown.has(tag) || (buy ? bar.high <= level : bar.low >= level) ||
+              dir * (bar.close - inner) >= 0 || dir * (bar.open - level) > 0) continue;
+          shown.add(tag);
+          const signal = { id: 'el:' + tag + ':' + bar.time, at: i,
+            name: tag + ' sweep', text: 'Swept ' + level + ' and closed back at ' + bar.close };
+          if (!p.showSweeps) { shapes.push({ k: 'signal', signal }); continue; }
+          const color = buy ? c.colors.buy : c.colors.sell;
+          shapes.push({ k: 'line', t1: bars[start].time, t2: bar.time, p1: level, p2: level,
+            dash: 2, color: A(color, 0.55) });
+          shapes.push({ k: 'label', t: bar.time, p: buy ? bar.high : bar.low, color,
+            pos: buy ? 'above' : 'below', text: tag + ' swept', signal });
+        }
+      }
+      return { shapes, note: shapes.some(s => s.pool) ? '' : 'No active pools' };
+    },
+  };
+
   /* ---------- Liquidity sweeps: a wick takes a level, the candle closes back ---------- */
   DEFS.sweep = {
     name: 'Liquidity Sweep', short: 'Sweep', overlay: true, shapes: true, category: 'Smart Money',

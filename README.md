@@ -82,3 +82,13 @@ Displacement defaults to a directional body at least 0.8 times the prior 14-bar 
 Choose **Indicators → Trend → Auto Trendlines**. It draws at most one rising support line and one falling resistance line. High Quality requires two confirmed swings at least ten bars apart by default, each followed by a close at least one ATR away from the wick within five bars. Balanced lowers the reaction requirement to half an ATR. Strict requires three aligned swings and a 1.25 ATR reaction.
 
 The newest qualifying second swing wins. Additional touches break ties. Lines disappear after a confirmed break beyond the buffer, deep wick penetration, or when the latest anchor is too old or too far from price. The default projection runs 12 bars past the current candle. Use Show Touches to see how many confirmed swings align with each line. Lines appear only after confirmation and draw back to the first anchor.
+
+## Engineered Liquidity
+
+Open **Indicators → Smart Money → Engineered Liquidity**. Orange BSL marks potential buy-side liquidity above repeated highs. Teal SSL marks potential sell-side liquidity below repeated lows. The number beside a line counts confirmed tests. Candles cannot identify actual resting orders or establish intent.
+
+High Quality is the default. It requires two confirmed swings within 0.2 ATR of one another, at least eight candles apart, with a one-ATR pullback between them and a one-ATR retreat by confirmation. Price must then move back toward the level compared with four candles earlier and come within two ATR. Balanced uses half-ATR reactions and skips the return requirement. Strict requires three swings and 1.25 ATR reactions. ATR uses the previous 14 closed bars.
+
+The nearest eligible pool on each side is drawn back to its first swing after confirmation. A wick through the outer edge retires it when the candle closes. A sweep label requires that the level was visible before the candle, the open was on the original side or at the outer edge, and the close came back through the entire cluster. A breakout alone triggers no sweep alert. Enable Alert On Sweep for notifications. Each side retains its most recent sweep for up to 12 candles by default.
+
+See the [XAGUSD 15-minute replay](tests/liquidity-results.md) for level crossings, reversal rates and limitations.
