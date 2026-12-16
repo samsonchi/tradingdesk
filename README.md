@@ -83,6 +83,14 @@ New signals use closed candles. Once confirmed, order blocks extend back to thei
 
 Displacement defaults to a directional body at least 0.8 times the prior 14-bar mean true range (ATR) and 60% of candle range. Gaps must span at least 0.15 ATR. Order blocks use the last opposing candle before a swing break. Breakers require a parent scoring at least 75, a close at least 0.15 ATR through it and an opposing swing break in the same reversal. Scores reflect confluence and freshness. See the [backtest results and reproduction steps](tests/zone-results.md).
 
+## Support & Resistance
+
+Choose **Indicators → Trend → Support & Resistance**. Horizontal levels start at the original swing after confirmation. The label counts distinct qualifying reactions. The band spans half the 14-bar average true range (ATR) at the original swing. It stays fixed until a close through the far edge invalidates it. Alert On Touch can notify you when live price enters the band.
+
+High Quality defaults to two confirmed swings at least eight bars apart, each followed by a close at least 1.25 ATR away within four bars. Balanced requires one reaction of one ATR. Strict requires three reactions of 1.5 ATR each. The indicator ranks levels by reaction count, strength, recency and distance, suppresses neighboring levels and allows up to two per side by default. Hide the shading or labels, adjust the limits or switch off either side independently.
+
+For the XAGUSD 15-minute replay from January 2 through December 15, 2026, run `node tests/support-resistance-backtest.js /tmp/td-xag-year.json` with the local Deriv history including 414 warm-up bars. The first visible retest after confirmation had to move one ATR from the near edge within 20 more bars before a close through the far edge. Earlier hidden touches disqualified a retest. Only the close counted for favorable movement on the touch bar. Breaks took priority on ambiguous bars. Balanced recorded 708/1,453 hits, High Quality 123/264 and Strict 12/28. The spacing rule was refined on this sample. These descriptive results measure reactions, not profitability.
+
 ## Auto Trendlines
 
 Choose **Indicators → Trend → Auto Trendlines**. It draws at most one rising support line and one falling resistance line. High Quality requires two confirmed swings at least ten bars apart by default, each followed by a close at least one ATR away from the wick within five bars. Balanced lowers the reaction requirement to half an ATR. Strict requires three aligned swings and a 1.25 ATR reaction.
@@ -109,3 +117,13 @@ Open **Indicators → Smart Money** and search by abbreviation. Add any combinat
 - **MSS with Displacement** requires the first close through a confirmed swing against the prevailing direction, inferred from swing structure or a prior break. The default break margin is 0.1 ATR. The body must span at least 0.8 ATR and 60% of the candle range. Continuation breaks do not qualify.
 
 ATR uses the previous 14 completed candles. These rules identify chart patterns and have no calibrated probability of success.
+
+## Candle Range Theory (CRT)
+
+Under **Indicators → Smart Money**, choose **Candle Range Theory (CRT)**. The default uses four-hour ranges aligned to UTC. Set Timeframe to Chart to use the chart candles directly. On a 1h or smaller chart, use New York 5pm to build 4h, daily or weekly candles around the New York trading day, including daylight saving changes. Four-hour candles then begin at 01, 05, 09, 13, 17 and 21 local time.
+
+1. **C1** sets the full wick-to-wick range. CRH and CRL are its high and low.
+2. **C2** must trade past just one edge and close strictly inside C1. A low sweep gives a bullish setup, a high sweep a bearish one. The label points back to the sweep extreme. Confirmation and optional alerts wait for C2 to close.
+3. **C3** tracks expansion toward the midpoint and opposite range edge. A midpoint already passed at the C2 close gets no fresh credit. A wick beyond C2's extreme invalidates the setup. If both extremes are crossed in one chart bar, order is ambiguous. A setup still unresolved at the C3 close expires by default. Select Until resolved to follow it longer.
+
+The chart shows fewer labels when the range spans fewer than eight chart bars. The legend reports the latest displayed outcome. This version always requires a close inside, including on layouts that used the old optional setting. Earlier saved display limits are preserved. Use Defaults to reset to three recent setups.

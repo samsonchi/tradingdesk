@@ -791,6 +791,7 @@
       for (const ind of this.state.indicators) {
         const def = DEFS[ind.type];
         if (!def) continue;
+        if (ind.type === 'crt') ind.params = { ...def.params, ...ind.params };
         if (def.normalize) ind.params = def.normalize(ind.params);
         const paneIdx = def.overlay ? 0 : pane++;
         const priceBased = def.overlay || ['atr', 'macd', 'mom', 'stdev'].includes(ind.type);

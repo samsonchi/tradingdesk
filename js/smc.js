@@ -383,6 +383,89 @@
     };
   }
 
+  /* ---------- Horizontal support and resistance ---------- */
+  function horizontalLevels(b, swings, atr, p, dir) {
+    const last = b.length - 1, len = p.swingLength;
+    const required = p.mode === 'Strict' ? 3 : p.mode === 'Balanced' ? 1 : 2;
+    const minMove = required === 3 ? 1.5 : required === 2 ? 1.25 : 1;
+    const points = [];
+    for (const q of swings) {
+      if (q.type !== (dir > 0 ? 'L' : 'H') || q.i < 14 || atr[q.i] <= 0) continue;
+      let move = 0;
+      for (let i = q.i + 1; i <= q.i + len; i++)
+        move = Math.max(move, dir * (b[i].close - q.price) / atr[q.i]);
+      if (move >= minMove) points.push({ ...q, move });
+    }
+
+    const candidates = [];
+    for (let k = 0; k <= points.length - required; k++) {
+      const anchor = points[k], price = anchor.price;
+      // Freeze the band at the first swing. Later volatility cannot move it.
+      const radius = p.zoneWidthAtr * atr[anchor.i] / 2;
+      const distance = dir * (b[last].close - price) / atr[last];
+      if (distance < 0 || distance > p.maxDistanceAtr) continue;
+      let touches = 1, recent = anchor.i, strength = anchor.move;
+      let confirmed = required === 1 ? anchor.i + len : null;
+      for (let j = k + 1; j < points.length; j++) {
+        const q = points[j];
+        if (q.i - recent < 2 * len || Math.abs(q.price - price) > radius) continue;
+        recent = q.i;
+        strength += q.move;
+        if (++touches === required) confirmed = recent + len;
+      }
+      if (confirmed == null || last - recent > p.maxAgeBars) continue;
+      let broken = false;
+      for (let i = anchor.i + 1; i <= last; i++) {
+        if (dir * (b[i].close - price) < -radius) { broken = true; break; }
+      }
+      if (broken) continue;
+      const rank = Math.min(4, touches) + Math.min(3, strength / touches) / 2
+        - (last - recent) / p.maxAgeBars - distance / p.maxDistanceAtr;
+      candidates.push({ price, radius, touches, confirmed, rank, start: anchor.i, dir });
+    }
+    return candidates;
+  }
+
+  DEFS.supportResistance = {
+    name: 'Support & Resistance', short: 'S/R', overlay: true, shapes: true, category: 'Trend',
+    params: { mode: 'High Quality', swingLength: 4, lookback: 400, zoneWidthAtr: 0.5,
+      maxAgeBars: 160, maxDistanceAtr: 8, maxPerSide: 2, showSupport: true, showResistance: true,
+      showZones: true, showLabels: true, alertOnTouch: false },
+    paramOptions: { mode: ['Balanced', 'High Quality', 'Strict'] },
+    legendParams: ['mode'],
+    plots: [{ key: 'support', title: 'Support', color: '#089981' },
+      { key: 'resistance', title: 'Resistance', color: '#E04F5F' }],
+    calc(bars, p, c) {
+      const n = bars.length - (c.live ? 1 : 0);
+      const offset = Math.max(0, n - Math.min(LOOKBACK, Math.floor(p.lookback)) - 14);
+      const shapes = [], selected = [];
+      p = { ...p, swingLength: Math.max(2, Math.floor(p.swingLength)) };
+      if (n - offset <= 14 + p.swingLength) return { shapes };
+      const b = bars.slice(offset, n), atr = priorAtr(b);
+      if (atr.at(-1) <= 0) return { shapes };
+      const swings = pivots(b, p.swingLength);
+      const levels = [
+        ...(p.showSupport ? horizontalLevels(b, swings, atr, p, 1) : []),
+        ...(p.showResistance ? horizontalLevels(b, swings, atr, p, -1) : []),
+      ];
+      for (const z of levels.sort((a, b) => b.rank - a.rank || b.start - a.start)) {
+        const { price, radius, touches, start, confirmed, dir } = z;
+        if (selected.filter(x => x.dir === dir).length >= Math.floor(p.maxPerSide)) continue;
+        // Leave at least half the narrower band's width between nearby levels.
+        if (selected.some(x => Math.abs(x.price - price) <= x.radius + radius + Math.min(x.radius, radius))) continue;
+        selected.push(z);
+        const name = dir > 0 ? 'Support' : 'Resistance';
+        const color = dir > 0 ? c.colors.support : c.colors.resistance;
+        const top = price + radius, bot = price - radius, t1 = b[start].time;
+        if (p.showZones) shapes.push({ k: 'box', t1, t2: null, p1: top, p2: bot, fill: A(color, 0.10) });
+        shapes.push({ k: 'line', t1, t2: null, p1: price, p2: price, color, width: 1.5, below: dir > 0,
+          text: p.showLabels ? name + ' · ' + touches + (touches === 1 ? ' test' : ' tests') : '',
+          zone: { id: 'sr:' + t1 + ':' + dir, name, dir, top, bot, active: true, from: offset + confirmed + 1 } });
+      }
+      return { shapes, note: selected.length ? '' : 'No qualifying levels' };
+    },
+  };
+
   /* ---------- Automatic trendlines ---------- */
   function latestTrendline(b, swings, atr, len, p, dir) {
     const last = b.length - 1, support = dir > 0;
@@ -883,69 +966,127 @@
     },
   };
 
-  /* ---------- CRT (Candle Range Theory): candle 2 sweeps candle 1's high/low and closes back inside ---------- */
+  /* ---------- Candle Range Theory: range, sweep and expansion ---------- */
   const TF_SEC = { Chart: 0, '15m': 900, '30m': 1800, '1h': 3600, '4h': 14400, '1D': 86400, '1W': 604800 };
+  const nyOffsets = new Map();
+  let nyClock;
+  function nyOffset(time) {
+    const hour = Math.floor(time / 3600);
+    if (!nyOffsets.has(hour)) {
+      nyClock ||= new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hourCycle: 'h23', hour: '2-digit' });
+      const local = Number(nyClock.format(hour * 3600000));
+      nyOffsets.set(hour, ((local - hour % 24 + 36) % 24 - 12) * 3600);
+    }
+    return nyOffsets.get(hour);
+  }
+
+  function crtCandles(b, tf, ny, c) {
+    const candles = [];
+    // UTC weeks begin Monday. New York trading weeks begin Sunday at 17:00 local.
+    const anchor = ny ? (tf === 604800 ? 3 * 86400 : 0) + 17 * 3600 : tf === 604800 ? 4 * 86400 : 0;
+    const bucket = time => tf ? Math.floor((time + (ny ? nyOffset(time) : 0) - anchor) / tf) : time;
+    for (let i = Math.max(0, b.length - LOOKBACK * 2); i < b.length; i++) {
+      const x = b[i], key = bucket(x.time), h = candles.at(-1);
+      if (h && h.key === key) {
+        h.close = x.close; h.end = i;
+        if (x.high > h.high) { h.high = x.high; h.hi = i; }
+        if (x.low < h.low) { h.low = x.low; h.lo = i; }
+      } else candles.push({ ...x, key, start: i, end: i, hi: i, lo: i, closed: true });
+    }
+    const last = candles.at(-1);
+    // A replay bar is closed, but may represent only part of a higher-timeframe candle.
+    last.closed = !c.live && (!tf || bucket(b.at(-1).time + c.iv) !== last.key);
+    if (tf && bucket(b[candles[0].start].time - c.iv) === candles[0].key) candles.shift();
+    return candles;
+  }
+
+  function crtOutcome(b, first, sweep, third, dir, extended) {
+    const target = dir > 0 ? first.high : first.low;
+    const extreme = dir > 0 ? sweep.low : sweep.high;
+    const mid = (first.high + first.low) / 2;
+    const result = { target, extreme, mid, midpoint: dir * (sweep.close - mid) >= 0 ? 'past' : 'pending',
+      status: 'active', end: null };
+    if (!third) return result;
+    const limit = extended ? b.length - 1 : third.end;
+    for (let i = third.start; i <= limit; i++) {
+      const x = b[i], best = dir > 0 ? x.high : x.low;
+      const hit = dir * (best - target) >= 0;
+      const failed = dir > 0 ? x.low < extreme : x.high > extreme;
+      // OHLC alone cannot establish which extreme was reached first.
+      if (result.midpoint === 'pending' && dir * (best - mid) >= 0)
+        result.midpoint = failed ? 'uncertain' : 'hit';
+      if (failed || hit) {
+        result.status = failed && hit ? 'ambiguous' : failed ? 'invalidated' : 'target hit';
+        result.end = i;
+        return result;
+      }
+    }
+    if (!extended && third.closed) { result.status = 'expired'; result.end = third.end; }
+    return result;
+  }
+
   DEFS.crt = {
-    name: 'CRT Sweeps (Candle Range Theory)', short: 'CRT', overlay: true, shapes: true, category: 'Smart Money',
-    params: { timeframe: '4h', requireCloseInside: true, showTarget: true, hideCompleted: false, maxShown: 6, alertOnCRT: false },
-    paramOptions: { timeframe: Object.keys(TF_SEC) },
+    name: 'Candle Range Theory (CRT)', short: 'CRT', overlay: true, shapes: true, category: 'Smart Money',
+    params: { timeframe: '4h', alignment: 'UTC', tracking: 'Candle 3 only', showMidpoint: true,
+      showTarget: true, showInvalidation: true, hideCompleted: false, maxShown: 3, alertOnCRT: false },
+    paramOptions: { timeframe: Object.keys(TF_SEC), alignment: ['UTC', 'New York 5pm'],
+      tracking: ['Candle 3 only', 'Until resolved'] },
     legendParams: ['timeframe'],
     plots: [{ key: 'bull', title: 'Bullish CRT', color: '#089981' }, { key: 'bear', title: 'Bearish CRT', color: '#F23645' }, { key: 'range', title: 'CRT range', color: '#787B86' }],
     calc(b, p, c) {
-      const n = b.length;
-      if (!n) return { shapes: [] };
-      let tf = TF_SEC[p.timeframe] || 0;
-      if (tf && tf < c.iv) return { shapes: [], note: `CRT ${p.timeframe} needs a lower chart timeframe` };
-      if (tf <= c.iv) tf = 0;
-      // build the (higher-timeframe) candles, remembering which chart bars they cover
-      const H = [];
-      const bucket = (t) => (tf === 604800 ? Math.floor((t - 345600) / tf) * tf + 345600 : Math.floor(t / tf) * tf); // weeks start Monday
-      for (let i = Math.max(0, n - LOOKBACK * 2); i < n; i++) {
-        const x = b[i], k = tf ? bucket(x.time) : x.time, h = H[H.length - 1];
-        if (h && h.t === k) {
-          h.close = x.close; h.i1 = i;
-          if (x.high > h.high) { h.high = x.high; h.iHi = i; }
-          if (x.low < h.low) { h.low = x.low; h.iLo = i; }
-        } else H.push({ t: k, open: x.open, high: x.high, low: x.low, close: x.close, i0: i, i1: i, iHi: i, iLo: i });
-      }
-      const sigs = [];
-      for (let k = 1; k < H.length; k++) {
-        const c1 = H[k - 1], c2 = H[k];
-        const inside = (v) => !p.requireCloseInside || (v < c1.high && v > c1.low);
-        const bull = c2.low < c1.low && c2.close > c1.low && inside(c2.close);
-        const bear = c2.high > c1.high && c2.close < c1.high && inside(c2.close);
-        if (bull && bear) continue; // engulfing both sides — no bias
-        if (bull || bear) sigs.push({ dir: bull ? 1 : -1, c1, c2, live: k === H.length - 1 });
-      }
       const shapes = [];
-      const endT = (i) => (i + 1 < n ? b[i + 1].time : b[i].time + c.iv);
-      // outcome: target = opposite side of candle 1; done when hit, failed when price closes beyond the sweep extreme
-      for (const s of sigs) {
-        const ext = s.dir > 0 ? s.c2.low : s.c2.high, tgt = s.dir > 0 ? s.c1.high : s.c1.low;
-        s.hit = s.fail = null;
-        for (let j = s.c2.i1 + 1; j < n; j++) {
-          if (s.dir > 0 ? b[j].high >= tgt : b[j].low <= tgt) { s.hit = j; break; }
-          if (s.dir > 0 ? b[j].close < ext : b[j].close > ext) { s.fail = j; break; }
+      if (!b.length) return { shapes };
+      p = { ...DEFS.crt.params, ...p };
+      const tf = TF_SEC[p.timeframe] || 0, ny = p.alignment === 'New York 5pm' && tf >= 14400;
+      if (tf && (tf < c.iv || tf % c.iv || c.iv < 60))
+        return { shapes, note: 'Choose a compatible lower chart interval or Chart' };
+      if (ny && c.iv > 3600) return { shapes, note: 'New York alignment needs a 1h or lower chart' };
+      const candles = crtCandles(b, tf, ny, c);
+      const extended = p.tracking === 'Until resolved';
+      const wide = tf >= 8 * c.iv;
+      const limit = Math.max(1, Math.floor(p.maxShown));
+      let note = '', shown = 0;
+      for (let k = candles.length - 1; k > 0 && shown < limit; k--) {
+        const first = candles[k-1], sweep = candles[k], third = candles[k+1];
+        if (!sweep.closed || sweep.close <= first.low || sweep.close >= first.high) continue;
+        const low = sweep.low < first.low, high = sweep.high > first.high;
+        if (low === high) continue;
+        const dir = low ? 1 : -1, side = low ? 'Bullish' : 'Bearish';
+        const outcome = crtOutcome(b, first, sweep, third, dir, extended);
+        const { target, extreme, mid, midpoint, status, end } = outcome;
+        if (p.hideCompleted && end != null) continue;
+        shown++;
+        if (shown === 1) {
+          const progress = { pending: '', hit: ' · 50% hit', past: ' · C2 past 50%', uncertain: ' · 50% order unknown' };
+          note = side + ' · ' + status + (p.showMidpoint ? progress[midpoint] : '');
         }
-      }
-      const shown = sigs.filter((s) => !p.hideCompleted || (s.hit == null && s.fail == null));
-      for (const s of shown.slice(-Math.max(1, +p.maxShown))) {
-        const { c1, c2, dir, live } = s, col = dir > 0 ? c.colors.bull : c.colors.bear, rc = c.colors.range;
-        const t0 = b[c1.i0].time, tEnd = endT(c2.i1);
-        shapes.push({ k: 'box', t1: t0, t2: tEnd, p1: c1.high, p2: c1.low, fill: A(rc, 0.07), border: A(rc, 0.55), dash: 2, text: live ? 'CRT?' : 'CRT', textColor: col, textTop: true });
-        const swept = dir > 0 ? c1.low : c1.high, ext = dir > 0 ? c2.low : c2.high, iExt = dir > 0 ? c2.iLo : c2.iHi;
-        shapes.push({ k: 'line', t1: b[c2.i0].time, t2: b[iExt].time, p1: swept, p2: swept, color: col, width: 1.5, text: 'Swept', textColor: col, below: dir > 0 });
-        shapes.push({ k: 'candle', t: b[iExt].time, high: b[iExt].high, low: b[iExt].low, color: col, fill: A(col, live ? 0.08 : 0.18), dash: live ? 2 : 0 });
-        shapes.push({ k: 'arrow', t: b[iExt].time, p: ext, dir: dir > 0 ? 'up' : 'down', color: A(col, live ? 0.5 : 1),
-          signal: live ? null : { id: `crt:${p.timeframe}:${c2.t}:${dir}`, at: c2.i1, name: `${dir > 0 ? 'bullish' : 'bearish'} CRT (${p.timeframe})`, text: `Candle swept the ${dir > 0 ? 'low' : 'high'} ${swept} and closed back inside · target ${dir > 0 ? c1.high : c1.low}` } });
-        if (p.showTarget) {
-          const tgt = dir > 0 ? c1.high : c1.low, { hit, fail } = s;
-          const j = hit ?? fail;
-          shapes.push({ k: 'line', t1: tEnd, t2: j != null ? b[j].time : null, p1: tgt, p2: tgt, color: A(col, fail != null ? 0.35 : 0.9), width: 1, dash: 1,
-            text: hit != null ? 'Target ✓' : fail != null ? 'Failed' : 'Target', textColor: col, below: dir < 0 });
+        const col = low ? c.colors.bull : c.colors.bear, rc = c.colors.range;
+        const start = b[first.start].time, swept = low ? first.low : first.high;
+        const iExt = low ? sweep.lo : sweep.hi;
+        const confirmation = third ? b[third.start].time : b[sweep.end].time + c.iv;
+        const until = end != null ? (b[end+1]?.time ?? b[end].time + c.iv)
+          : extended ? null : confirmation + (tf || c.iv);
+        const line = (t1, t2, price, color, text, dash, below) =>
+          shapes.push({ k: 'line', t1, t2, p1: price, p2: price, color, width: 1.3, dash, text: wide ? text : '', below });
+        shapes.push({ k: 'box', t1: start, t2: b[sweep.start].time, p1: first.high, p2: first.low,
+          fill: A(rc, 0.08), border: A(rc, 0.6), text: wide ? 'C1' : '', textColor: rc, textTop: true });
+        line(start, b[iExt].time, swept, rc, low ? 'CRL' : 'CRH', 2, low);
+        line(start, p.showTarget ? until : confirmation, target, col,
+          (low ? 'CRH' : 'CRL') + (p.showTarget ? ' · ' + (status === 'active' ? 'Target' : status) : ''), 0, !low);
+        if (p.showMidpoint) {
+          const suffix = { past: ' · C2 past', uncertain: ' ?', hit: ' ✓', pending: '' }[midpoint];
+          line(start, until, mid, rc, '50%' + suffix, 2, !low);
         }
+        if (p.showInvalidation) line(b[iExt].time, until, extreme, A(col, 0.75), 'Invalidation', 1, low);
+        shapes.push({ k: 'label', t: b[iExt].time, p: extreme, pos: low ? 'below' : 'above', color: col,
+          text: (wide ? 'C2 · ' : '') + 'CRT ' + (low ? '↑' : '↓'),
+          signal: { id: 'crt:' + p.timeframe + ':' + p.alignment + ':' + sweep.time + ':' + dir,
+            at: sweep.end, name: side + ' CRT (' + p.timeframe + ')',
+            text: 'Closed back inside after sweeping ' + swept + '. Midpoint ' + mid + ', opposite edge ' + target } });
+        if (third && wide) shapes.push({ k: 'label', t: confirmation, p: third.open,
+          pos: low ? 'below' : 'above', color: col, text: 'C3' });
       }
-      return { shapes };
+      return { shapes, note: note || 'No confirmed setup' };
     },
   };
 })();
