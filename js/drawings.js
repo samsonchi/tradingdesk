@@ -849,7 +849,15 @@
           ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); ctx.setLineDash([]);
           if (s.text) {
             ctx.font = font(10); ctx.fillStyle = s.textColor || s.color; ctx.textAlign = 'center'; ctx.textBaseline = s.below ? 'top' : 'bottom';
-            ctx.fillText(s.text, (Math.max(0, x1) + Math.min(W, x2)) / 2, (y1 + y2) / 2 + (s.below ? 2 : -2));
+            const mid = (Math.max(0, x1) + Math.min(W, x2)) / 2;
+            if (s.alongLine && x2 > x1) {
+              const slope = (y2 - y1) / (x2 - x1);
+              ctx.save();
+              ctx.translate(mid, y1 + slope * (mid - x1));
+              ctx.rotate(Math.atan(slope));
+              ctx.fillText(s.text, 0, s.below ? 4 : -4);
+              ctx.restore();
+            } else ctx.fillText(s.text, mid, (y1 + y2) / 2 + (s.below ? 2 : -2));
           }
         } else if (s.k === 'label') {
           const x = this.timeToX(s.t), y = this.priceToY(s.p);

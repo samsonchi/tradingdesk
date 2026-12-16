@@ -76,3 +76,9 @@ Open an indicator's settings to choose **High Quality** (default, 75/100), Balan
 New signals use closed candles. Once confirmed, order blocks extend back to their source candle, breakers to the original order block candle, and gaps to the middle candle of the three-candle pattern. Touches count only from the bar after confirmation. Alert On Touch watches the live candle against confirmed zones. Fresh Only excludes any touched zone. Hide Mitigated excludes zones penetrated halfway. Further settings control score labels, liquidity sweeps, displacement and agreement with completed 4× timeframe swings.
 
 Displacement defaults to a directional body at least 0.8 times the prior 14-bar mean true range (ATR) and 60% of candle range. Gaps must span at least 0.15 ATR. Order blocks use the last opposing candle before a swing break. Breakers require a parent scoring at least 75, a close at least 0.15 ATR through it and an opposing swing break in the same reversal. Scores reflect confluence and freshness. See the [backtest results and reproduction steps](tests/zone-results.md).
+
+## Auto Trendlines
+
+Choose **Indicators → Trend → Auto Trendlines**. It draws at most one rising support line and one falling resistance line. High Quality requires two confirmed swings at least ten bars apart by default, each followed by a close at least one ATR away from the wick within five bars. Balanced lowers the reaction requirement to half an ATR. Strict requires three aligned swings and a 1.25 ATR reaction.
+
+The newest qualifying second swing wins. Additional touches break ties. Lines disappear after a confirmed break beyond the buffer, deep wick penetration, or when the latest anchor is too old or too far from price. The default projection runs 12 bars past the current candle. Use Show Touches to see how many confirmed swings align with each line. Lines appear only after confirmation and draw back to the first anchor.

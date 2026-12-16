@@ -72,15 +72,24 @@
     });
   }
 
-  function zoneContext(b, len, iv) {
-    const swings = pivots(b, len), trend = higherTrend(b, iv);
-    const levels = {}, broken = new Set(), tr = [];
-    let sum = 0, j = 0;
+  function priorAtr(b) {
+    const tr = [];
+    let sum = 0;
     return b.map((bar, i) => {
       const prev = b[i - 1]?.close ?? bar.open;
       const atr = i >= 14 ? sum / 14 : Infinity;
       tr.push(Math.max(bar.high, prev) - Math.min(bar.low, prev));
       sum += tr[i] - (tr[i - 14] || 0);
+      return atr;
+    });
+  }
+
+  function zoneContext(b, len, iv) {
+    const swings = pivots(b, len), trend = higherTrend(b, iv), ranges = priorAtr(b);
+    const levels = {}, broken = new Set();
+    let j = 0;
+    return b.map((bar, i) => {
+      const atr = ranges[i];
       while (j < swings.length && swings[j].i + len <= i) {
         const q = swings[j++];
         levels[q.type] = q;
@@ -373,6 +382,84 @@
       return result;
     };
   }
+
+  /* ---------- Automatic trendlines ---------- */
+  function latestTrendline(b, swings, atr, len, p, dir) {
+    const last = b.length - 1, support = dir > 0;
+    const strict = p.mode === 'Strict', balanced = p.mode === 'Balanced';
+    const reaction = balanced ? 0.5 : strict ? 1.25 : 1;
+    const points = swings.filter(q => {
+      if (q.type !== (support ? 'L' : 'H') || !Number.isFinite(atr[q.i]) || atr[q.i] <= 0) return false;
+      // Require a move away from the wick during its confirmation window.
+      for (let i = q.i + 1; i <= q.i + len; i++)
+        if (dir * (b[i].close - q.price) >= reaction * atr[q.i]) return true;
+      return false;
+    }).slice(-40);
+
+    // Newest qualifying second anchor wins. Prefer more supporting touches
+    // for that anchor, then the more recent first anchor.
+    for (let j = points.length - 1; j > 0; j--) {
+      const end = points[j];
+      if (last - end.i > p.maxAgeBars) break;
+      let best = null;
+      for (let k = j - 1; k >= 0; k--) {
+        const start = points[k], span = end.i - start.i;
+        if (span < 2 * len || dir * (end.price - start.price) < 0.25 * atr[end.i]) continue;
+        const slope = (end.price - start.price) / span;
+        const price = i => start.price + slope * (i - start.i);
+        const distance = dir * (b[last].close - price(last));
+        if (distance < -p.breakBufferAtr * atr[last] || distance > p.maxDistanceAtr * atr[last]) continue;
+        let broken = false;
+        for (let i = start.i + 1; i <= last; i++) {
+          const wick = support ? b[i].low : b[i].high;
+          if (dir * (b[i].close - price(i)) < -p.breakBufferAtr * atr[i] ||
+              dir * (wick - price(i)) < -(balanced ? 1 : 0.5) * atr[i]) {
+            broken = true;
+            break;
+          }
+        }
+        if (broken) continue;
+        let touches = 2;
+        for (let m = k + 1; m < j; m++) {
+          const q = points[m];
+          if (Math.abs(q.price - price(q.i)) <= 0.2 * atr[q.i]) touches++;
+        }
+        if ((strict && touches < 3) || (best && best.touches >= touches)) continue;
+        best = { start, price, touches };
+      }
+      if (best) return best;
+    }
+    return null;
+  }
+
+  DEFS.trendlines = {
+    name: 'Auto Trendlines', short: 'Trendlines', overlay: true, shapes: true, category: 'Trend',
+    params: { mode: 'High Quality', swingLength: 5, lookback: 250, maxAgeBars: 60, maxDistanceAtr: 6,
+      breakBufferAtr: 0.1, showSupport: true, showResistance: true, extendRight: true, projectionBars: 12, showTouches: false },
+    paramOptions: { mode: ['Balanced', 'High Quality', 'Strict'] },
+    legendParams: ['mode'],
+    plots: [{ key: 'support', title: 'Rising support', color: '#089981' },
+      { key: 'resistance', title: 'Falling resistance', color: '#F23645' }],
+    calc(bars, p, c) {
+      const n = bars.length - (c.live ? 1 : 0), len = Math.max(2, Math.floor(p.swingLength));
+      if (n < 14 + 3 * len) return { shapes: [] };
+      const b = bars.slice(Math.max(0, n - Math.min(LOOKBACK, Math.floor(p.lookback)) - 14), n);
+      const atr = priorAtr(b), swings = pivots(b, len), shapes = [];
+      for (const dir of [1, -1]) {
+        if (!(dir > 0 ? p.showSupport : p.showResistance)) continue;
+        const line = latestTrendline(b, swings, atr, len, p, dir);
+        if (!line) continue;
+        const { start, price, touches } = line;
+        const extra = p.extendRight ? Math.min(200, Math.floor(p.projectionBars)) : 0;
+        // Use bar indices for slope so weekends and market closures add no drift.
+        shapes.push({ k: 'line', t1: b[start.i].time, p1: start.price,
+          t2: bars.at(-1).time + extra * c.iv, p2: price(b.length - 1 + (c.live ? 1 : 0) + extra),
+          color: dir > 0 ? c.colors.support : c.colors.resistance, width: 2,
+          text: p.showTouches ? touches + ' touches' : '', alongLine: true, below: dir > 0 });
+      }
+      return { shapes, note: shapes.length ? '' : 'No qualifying lines' };
+    },
+  };
 
   /* ---------- Market structure: HH / HL / LH / LL, zigzag, BOS / CHoCH ---------- */
   DEFS.structure = {
