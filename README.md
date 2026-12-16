@@ -92,3 +92,14 @@ High Quality is the default. It requires two confirmed swings within 0.2 ATR of 
 The nearest eligible pool on each side is drawn back to its first swing after confirmation. A wick through the outer edge retires it when the candle closes. A sweep label requires that the level was visible before the candle, the open was on the original side or at the outer edge, and the close came back through the entire cluster. A breakout alone triggers no sweep alert. Enable Alert On Sweep for notifications. Each side retains its most recent sweep for up to 12 candles by default.
 
 See the [XAGUSD 15-minute replay](tests/liquidity-results.md) for level crossings, reversal rates and limitations.
+
+## Independent ICT confirmations
+
+Open **Indicators → Smart Money** and search by abbreviation. Add any combination and use each row's eye to toggle it. Each indicator has its own bullish and bearish visibility, colors, maximum displayed signals (four by default), and optional Alert On Signal. Signals use closed candles. Lines and boxes draw back to the source after confirmation. Replay does not issue alerts.
+
+- **CISD** tracks the first open of a run of at least two consecutive up or down candles. A close across that price in the opposite direction within six bars confirms the shift. Require Sweep optionally checks that the run exceeded the preceding range.
+- **IFVG** starts with a three-candle imbalance at least 0.15 ATR wide. Its first close through the opposite edge must have a directional body of at least 0.5 ATR within 80 bars. The box begins at the middle candle. A close back through the other side retires it.
+- **SMT Divergence** compares consecutive confirmed highs or lows against the other market's extremes in matching windows. Opposite moves across the two swings qualify. Both windows and the intervening bars must have matching timestamps. The default four-bar swing length requires four more closed bars after the second pivot. Use candle intervals. Auto pairs XAGUSD with XAUUSD, EURUSD with GBPUSD, and Binance BTCUSDT with ETHUSDT in either direction. For other markets set Comparison Symbol to a feed symbol such as `frxXAUUSD` or `BINANCE:ETHUSDT`. No Compare overlay is needed.
+- **MSS with Displacement** requires the first close through a confirmed swing against the prevailing direction, inferred from swing structure or a prior break. The default break margin is 0.1 ATR. The body must span at least 0.8 ATR and 60% of the candle range. Continuation breaks do not qualify.
+
+ATR uses the previous 14 completed candles. These rules identify chart patterns and have no calibrated probability of success.

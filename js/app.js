@@ -776,6 +776,7 @@
       ind.visible = ind.visible === false;
       const e = this.indEntries.find((x) => x.ind.id === id);
       if (e) e.plots.forEach((p) => p.series.applyOptions({ visible: ind.visible && !this.state.hideInd }));
+      if (e?.def.shapes) this.computeIndicators(true);
       this.renderIndicatorLegends();
       this.saveState();
       this.renderRightPanel();
@@ -817,19 +818,69 @@
       this.renderIndicatorLegends();
     },
 
+    // Keep SMT independent of Compare, which changes the chart's price scale.
+    smtContext(e, bars) {
+      const iv = this.iv(), symbol = this.state.symbol;
+      if (iv.tick) return { peerNote: 'Use a candle interval' };
+      const pairs = { frxXAGUSD: 'frxXAUUSD', frxXAUUSD: 'frxXAGUSD',
+        frxEURUSD: 'frxGBPUSD', frxGBPUSD: 'frxEURUSD',
+        'BINANCE:BTCUSDT': 'BINANCE:ETHUSDT', 'BINANCE:ETHUSDT': 'BINANCE:BTCUSDT' };
+      const input = (e.ind.params.comparisonSymbol || 'Auto').trim().toUpperCase();
+      let peer = pairs[symbol];
+      if (input !== 'AUTO') {
+        peer = [...this.symbols.keys()].find(s => s.toUpperCase() === input) ||
+          [...this.symbols.keys()].find(s => shortCode(s).toUpperCase() === input) ||
+          (input.startsWith('FRX') ? 'frx' + input.slice(3) : /^[A-Z]{6}$/.test(input) ? 'frx' + input : input);
+      }
+      if (!peer || symbol === peer) return { peerNote: 'Set a different comparison symbol' };
+      const key = [this.loadToken, symbol, iv.id, peer, this.replay.active].join('|');
+      const last = bars.at(this.replay.active ? -1 : -2);
+      if (!last) return { peerNote: 'Waiting for closed candles' };
+      if (e.peer?.key !== key) e.peer = { key };
+      const cache = e.peer;
+      const target = last.time;
+      // In replay prefetch ahead, then match only timestamps in the displayed prefix.
+      const end = this.replay.active ? Math.min(this.full.at(-1).time, target + 300 * iv.sec) : target;
+      const covered = cache.bars && target >= cache.first && target <= cache.end;
+      if (!covered && !cache.loading && Date.now() >= (cache.retry || 0)) {
+        cache.loading = true;
+        const gran = iv.agg ? 86400 : iv.sec;
+        const until = iv.agg ? (this.full.find(x => x.time > end)?.time || Date.now() / 1000) : end + gran;
+        this.src(peer).candles(peer, gran, { count: iv.agg ? 5000 : 1000, end: Math.floor(until) - 1 })
+          .then(data => {
+            if (!data.length) throw new Error('No comparison candles');
+            cache.bars = iv.agg ? aggregate(data, iv.agg) : data;
+            cache.first = Math.min(target, cache.bars[0].time);
+            cache.end = end;
+            cache.retry = 0;
+          }).catch(() => { cache.retry = Date.now() + 30000; })
+          .finally(() => {
+            cache.loading = false;
+            if (e.peer === cache && this.indEntries.includes(e) && e.ind.visible !== false)
+              this.computeIndicators(true);
+          });
+      }
+      if (covered || (cache.loading && cache.bars && !this.replay.active)) return { peerSymbol: shortCode(peer), peerBars: cache.bars };
+      return { peerNote: shortCode(peer) + (cache.loading ? ' · Loading…' : ' · Data unavailable') };
+    },
+
     computeIndicators(full) {
       const bars = this.displayBars;
       for (const e of this.indEntries) {
         if (!bars.length) { e.plots.forEach((p) => p.series.setData([])); e.res = null; continue; }
+        if (e.def.shapes && e.ind.visible === false) { e.res = null; e.sig = null; e.touch = null; continue; }
         if (e.def.shapes && !full && e.res && e.shapeLen === bars.length && Date.now() - (e.shapeAt || 0) < 1000) continue;
         let res;
         const ctx = { iv: this.intervalSec(), live: !this.replay.active, colors: Object.fromEntries(e.def.plots.map((pl) => [pl.key, (e.ind.colors && e.ind.colors[pl.key]) || pl.color])) };
+        if (e.ind.type === 'smt') Object.assign(ctx, this.smtContext(e, bars));
         try { res = e.def.calc(bars, e.ind.params, ctx); } catch (err) { console.error(err); continue; }
         e.res = res;
         if (e.def.shapes) {
           e.shapeLen = bars.length; e.shapeAt = Date.now();
           if (e.ind.params.alertOnTouch) this.checkZoneTouches(e, bars); else e.touch = null;
-          if (e.ind.params.alertOnSweep || e.ind.params.alertOnCRT) this.checkSignals(e, bars); else e.sig = null;
+          if (e.ind.params.alertOnSweep || e.ind.params.alertOnCRT || e.ind.params.alertOnSignal) {
+            if (e.ind.type !== 'smt' || ctx.peerBars) this.checkSignals(e, bars);
+          } else e.sig = null;
         }
         for (const p of e.plots) {
           const arr = res[p.pl.key], colors = p.pl.colorKey ? res[p.pl.colorKey] : null;
@@ -1458,7 +1509,7 @@
           { label: 'Ok', cls: 'primary', onClick: (m) => {
             for (const [k, el] of Object.entries(inputs)) { const dv = def.params[k]; ind.params[k] = el.tagName === 'SELECT' ? el.value : typeof dv === 'boolean' ? el.checked : typeof dv === 'string' ? (el.value.trim() || dv) : el.value === '' || !isFinite(+el.value) ? dv : dv > 0 && +el.value <= 0 && !(def.normalize && /max(Bullish|Bearish)/i.test(k)) ? dv : Math.max(+el.value, 0); }
             ind.colors = Object.fromEntries(Object.entries(colors).map(([k, el]) => [k, el.value]));
-            if ((ind.params.alertOnTouch || ind.params.alertOnSweep || ind.params.alertOnCRT) && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+            if ((ind.params.alertOnTouch || ind.params.alertOnSweep || ind.params.alertOnCRT || ind.params.alertOnSignal) && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission();
             m.close(); this.rebuildIndicators(); this.saveState(); this.renderRightPanel();
           } },
         ],

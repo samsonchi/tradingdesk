@@ -585,6 +585,151 @@
       return { shapes };
     },
   };
+  /* ---------- Independent confirmation indicators ---------- */
+  function confirmation(name, short, params, detect) {
+    return {
+      name, short, category: 'Smart Money', overlay: true, shapes: true,
+      params: { ...params, showBullish: true, showBearish: true, maxShown: 4, alertOnSignal: false },
+      legendParams: [],
+      plots: [{ key: 'bull', title: 'Bullish', color: '#089981' }, { key: 'bear', title: 'Bearish', color: '#E34C60' }],
+      calc(bars, p, c) {
+        const n = Math.max(0, bars.length - (c.live ? 1 : 0));
+        const offset = Math.max(0, n - LOOKBACK), b = bars.slice(offset, n);
+        const events = [], shapes = [];
+        const note = detect(b, p, c, events);
+        const visible = events.filter(e => e.dir > 0 ? p.showBullish : p.showBearish);
+        for (const e of visible.sort((a, b) => a.at - b.at).slice(-Math.max(1, Math.floor(p.maxShown)))) {
+          const bull = e.dir > 0, color = bull ? c.colors.bull : c.colors.bear;
+          const start = b[e.start].time, time = b[e.at].time;
+          const label = short + (bull ? ' ↑' : ' ↓');
+          const signal = { id: [short, c.peerSymbol || '', start, time, e.dir].join(':'), at: offset + e.at,
+            name: (bull ? 'Bullish ' : 'Bearish ') + short, text: e.description };
+          if (e.box) {
+            shapes.push({ k: 'box', t1: start, t2: e.end == null ? null : b[e.end].time,
+              p1: e.top, p2: e.bot, fill: A(color, e.end == null ? 0.14 : 0.05), border: A(color, 0.7),
+              text: label, textColor: color, signal });
+          } else {
+            shapes.push({ k: 'line', t1: start, t2: b[e.to ?? e.at].time, p1: e.price, p2: e.last ?? e.price,
+              color, width: 1.5, dash: e.last == null ? 2 : 0, text: label, below: bull, alongLine: true, signal });
+          }
+        }
+        return { shapes, note };
+      },
+    };
+  }
+
+  DEFS.cisd = confirmation('Change in State of Delivery (CISD)', 'CISD',
+    { minRun: 2, maxWaitBars: 6, requireSweep: false, sweepLookback: 10 }, (b, p, c, out) => {
+      // Keep the opening price of the first candle of each directional run.
+      const pending = new Map();
+      let start = 0, run = 0;
+      for (let i = 0; i < b.length; i++) {
+        const bar = b[i], direction = Math.sign(bar.close - bar.open);
+        if (direction !== run) {
+          if (run && i - start >= p.minRun) {
+            const left = Math.max(0, start - Math.floor(p.sweepLookback));
+            const edge = x => run > 0 ? x.high : -x.low;
+            const prior = Math.max(...b.slice(left, start).map(edge));
+            const tip = Math.max(...b.slice(start, i).map(edge));
+            if (!p.requireSweep || (start > left && tip > prior)) {
+              pending.set(-run, { start, price: b[start].open, tip, end: i - 1 });
+            }
+          }
+          start = i;
+          run = direction;
+        }
+        for (const [dir, q] of pending) {
+          if (i - q.end > p.maxWaitBars) { pending.delete(dir); continue; }
+          if (dir * (bar.close - q.price) > 0) {
+            out.push({ dir, start: q.start, price: q.price, at: i,
+              description: 'Closed through the opening price of the opposing run at ' + q.price });
+            pending.delete(dir);
+          } else if ((dir > 0 ? -bar.low : bar.high) > q.tip) pending.delete(dir);
+        }
+      }
+    });
+
+  DEFS.ifvg = confirmation('Inversion Fair Value Gap (IFVG)', 'IFVG',
+    { minGapAtr: 0.15, minBodyAtr: 0.5, maxAgeBars: 80, showInvalidated: false }, (b, p, c, out) => {
+      const atr = priorAtr(b);
+      for (let i = 14; i < b.length; i++) {
+        const a = b[i - 2], z = b[i];
+        const dir = z.high < a.low ? 1 : z.low > a.high ? -1 : 0;
+        if (!dir) continue;
+        const top = dir > 0 ? a.low : z.low, bot = dir > 0 ? z.high : a.high;
+        if (top - bot < p.minGapAtr * atr[i]) continue;
+        const level = dir > 0 ? top : bot;
+        for (let j = i + 1; j < b.length && j - i <= p.maxAgeBars; j++) {
+          if (dir * (b[j].close - level) <= 0) continue;
+          // Only the first close through the far edge can invert this gap.
+          if (dir * (b[j].close - b[j].open) < p.minBodyAtr * atr[j]) break;
+          let end = null;
+          for (let k = j + 1; k < b.length; k++) {
+            if (dir > 0 ? b[k].close < bot : b[k].close > top) { end = k; break; }
+          }
+          if (end == null || p.showInvalidated) out.push({ box: true, start: i - 1, top, bot, dir, at: j, end,
+            description: 'Gap inverted on a close through ' + level });
+          break;
+        }
+      }
+    });
+
+  DEFS.mss = confirmation('Market Structure Shift (MSS) with Displacement', 'MSS',
+    { swingLength: 4, minBodyAtr: 0.8, minBodyPct: 60, breakBufferAtr: 0.1 }, (b, p, c, out) => {
+      const len = Math.max(2, Math.floor(p.swingLength)), swings = pivots(b, len), atr = priorAtr(b);
+      const levels = {}, change = {};
+      let next = 0, bias = 0;
+      for (let i = 0; i < b.length; i++) {
+        while (next < swings.length && swings[next].i + len <= i) {
+          const q = swings[next++];
+          if (levels[q.type]) change[q.type] = Math.sign(q.price - levels[q.type].price);
+          levels[q.type] = q;
+          if (change.H && change.H === change.L) bias = change.H;
+        }
+        const bar = b[i];
+        for (const dir of [1, -1]) {
+          const q = levels[dir > 0 ? 'H' : 'L'];
+          if (!q || q.broken || dir * (bar.close - q.price) <= 0) continue;
+          q.broken = true;
+          const body = dir * (bar.close - bar.open);
+          if (bias === -dir && body >= p.minBodyAtr * atr[i] &&
+              body * 100 >= p.minBodyPct * (bar.high - bar.low) &&
+              dir * (bar.close - q.price) >= p.breakBufferAtr * atr[i]) {
+            out.push({ dir, start: q.i, at: i, price: q.price,
+              description: 'Displacement closed through swing ' + q.price });
+          }
+          bias = dir;
+        }
+      }
+    });
+
+  DEFS.smt = confirmation('SMT Divergence', 'SMT',
+    { comparisonSymbol: 'Auto', swingLength: 4, maxSpanBars: 80 }, (b, p, c, out) => {
+      if (!c.peerBars) return c.peerNote || 'Waiting for comparison';
+      const len = Math.max(2, Math.floor(p.swingLength));
+      const byTime = new Map(c.peerBars.map(x => [x.time, x]));
+      const peer = b.map(x => byTime.get(x.time));
+      const previous = {};
+      let matched = 0;
+      for (const q of pivots(b, len)) {
+        // Compare extrema in matching windows, allowing the two swing times to differ slightly.
+        const window = peer.slice(q.i - len, q.i + len + 1);
+        if (window.some(x => !x)) { delete previous[q.type]; continue; }
+        matched++;
+        const high = q.type === 'H', dir = high ? -1 : 1;
+        const price = high ? Math.max(...window.map(x => x.high)) : Math.min(...window.map(x => x.low));
+        const prev = previous[q.type];
+        previous[q.type] = { ...q, peer: price };
+        if (!prev || q.i - prev.i > p.maxSpanBars || q.i - prev.i <= 2 * len) continue;
+        if (peer.slice(prev.i, q.i).some(x => !x)) continue;
+        if ((q.price - prev.price) * (price - prev.peer) < 0) {
+          out.push({ dir, start: prev.i, to: q.i, at: q.i + len, price: prev.price, last: q.price,
+            description: 'Diverging swing ' + (high ? 'highs' : 'lows') + ' versus ' + c.peerSymbol });
+        }
+      }
+      return c.peerSymbol + (matched ? '' : ' · No matching swings');
+    });
+
   /* ---------- Engineered liquidity: repeated swing extremes ---------- */
   function nearestPool(b, swings, atr, p, dir) {
     // Work in signed prices so both sides use the same outward break rule.
