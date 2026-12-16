@@ -221,7 +221,8 @@
       const bull = z.dir > 0, col = bull ? c.colors.bull : c.colors.bear;
       const label = kind === 'fvg' ? 'FVG' : (bull ? 'Bull ' : 'Bear ') + kind.toUpperCase();
       const end = z.end ?? (kind === 'fvg' && !p.extendUntilFilled ? Math.min(b.length - 1, z.at + 11) : null);
-      return { k: 'box', t1: b[z.at].time, t2: end == null ? null : b[end].time, p1: z.top, p2: z.bot,
+      // Draw back to the source candle only after confirmation. Touches start on the next bar.
+      return { k: 'box', t1: b[z.origin].time, t2: end == null ? null : b[end].time, p1: z.top, p2: z.bot,
         fill: A(col, z.end == null ? 0.18 : 0.07), border: A(col, 0.7), dash: kind === 'bb' ? 1 : 0,
         text: label + (p.showScore ? ' · ' + z.score + '/100' : ''), textColor: col,
         zone: { id: kind + ':' + b[z.origin].time + ':' + z.dir, name: label, dir: z.dir, score: z.score,

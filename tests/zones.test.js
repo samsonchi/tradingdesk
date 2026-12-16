@@ -33,7 +33,17 @@ for (const def of [orderblocks, breakers, fvg]) {
         found++;
         assert.ok(zone.score >= 75 && zone.score <= 100);
         assert.ok(text.endsWith(zone.score + '/100'));
-        assert.equal(t1, bars[zone.from - 1].time);
+        const origin = closed.findIndex(b => b.time === t1);
+        assert.ok(origin >= 0 && origin < zone.from - 1);
+        if (def === fvg) {
+          assert.equal(origin, zone.from - 2);
+          const left = closed[origin - 1], right = closed[origin + 1];
+          assert.deepEqual([zone.top, zone.bot], zone.dir > 0 ? [right.low, left.high] : [left.low, right.high]);
+        } else {
+          const source = closed[origin];
+          assert.deepEqual([zone.top, zone.bot], [source.high, source.low]);
+          assert.equal(Math.sign(source.close - source.open), def === breakers ? zone.dir : -zone.dir);
+        }
         assert.ok(closed.slice(zone.from).every(b => b.low > zone.top || b.high < zone.bot));
       }
       assert.ok(def.calc(closed, { mode: 'Strict' }, ctx).shapes.every(s => s.zone.score >= 85));
