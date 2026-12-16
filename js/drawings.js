@@ -652,6 +652,7 @@
       const d = this.selected(); if (!d) return;
       this.snapshot();
       const c = clone(d); c.id = uid();
+      delete c.journal;
       const iv = this.app.intervalSec() * 5;
       c.pts.forEach((p) => { if (p.sx != null) { p.sx += 0.02; p.sy += 0.02; } else p.t += iv; });
       this.list.push(c); this.selectedId = c.id; this.commit(); this.app.onSelectDrawing(c);
@@ -661,6 +662,7 @@
       if (!this.clipboard) return;
       this.snapshot();
       const c = clone(this.clipboard); c.id = uid();
+      delete c.journal;
       const iv = this.app.intervalSec() * 3;
       c.pts.forEach((p) => { if (p.sx != null) { p.sx += 0.02; p.sy += 0.02; } else p.t += iv; });
       this.list.push(c); this.selectedId = c.id; this.commit(); this.app.onSelectDrawing(c);

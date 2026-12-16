@@ -113,6 +113,30 @@
           <button class="rp-btn" id="rp-exit" title="Exit replay"><span data-i="close"></span></button>
         </div>
 
+        <aside class="trade-notes hidden" id="trade-notes" aria-labelledby="tn-title">
+          <header>
+            <h2 id="tn-title">Trade notes</h2>
+            <button id="tn-close" aria-label="Close trade notes"><span data-i="close"></span></button>
+          </header>
+          <div class="tn-scroll">
+            <div class="tn-info"><strong id="tn-symbol"></strong><span id="tn-side"></span><span id="tn-time"></span></div>
+            <dl class="tn-prices">
+              <div><dt>Entry</dt><dd id="tn-entry"></dd></div>
+              <div><dt>Stop</dt><dd class="down" id="tn-stop"></dd></div>
+              <div><dt>Target</dt><dd class="up" id="tn-target"></dd></div>
+            </dl>
+            <label for="tn-reason">Trade rationale</label>
+            <textarea id="tn-reason" rows="5" placeholder="Why this trade? What would change your mind?"></textarea>
+            <label for="tn-search">Confluences <span id="tn-count"></span></label>
+            <div id="tn-selected" aria-label="Selected confluences"></div>
+            <div class="tn-filter">
+              <span data-i="search-sm"></span>
+              <input type="search" id="tn-search" placeholder="Find an indicator or add a reason" maxlength="80" autocomplete="off">
+            </div>
+            <div id="tn-options"></div>
+          </div>
+          <footer><span>Autosaves with layout</span><button class="btn primary" id="tn-done">Done</button></footer>
+        </aside>
         <div class="draw-toolbar hidden" id="draw-toolbar">
           <span class="dt-grip" data-i="grip" title="Drag"></span>
           <label class="dt-color" id="dt-line-wrap" title="Line color"><input type="color" id="dt-color" /><span id="dt-color-sw"></span></label>

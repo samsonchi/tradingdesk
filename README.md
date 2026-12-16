@@ -69,6 +69,12 @@ vendor/lightweight-charts.js   TradingView Lightweight Charts v5.3 (Apache-2.0)
 - Forex, OTC indices and metals close on weekends. History still loads, but live streaming starts when the market reopens. Synthetic indices and crypto trade 24/7.
 - Deriv candles have no volume, so there are no volume-based indicators.
 
+## Trade notes
+
+Draw a Long Position or Short Position, or select an existing one, to open **Trade notes** on the left. The timestamp refers to the entry point in UTC. Write the rationale and select any combination of indicators and other confluences. Visible indicators appear first. Search by name or abbreviation, or type a custom reason and choose **Add**. Remove a selection with its × button.
+
+Edits autosave in this browser with the drawing. **Done** closes the panel. Layout JSON exports include the notes and tags, so review them before sharing. Duplicating or pasting a position starts a blank note. Deleting the drawing also removes its note, and undo restores both. Paper trading orders are separate from these chart drawings.
+
 ## Order blocks, breaker blocks and fair value gaps
 
 Open an indicator's settings to choose **High Quality** (default, 75/100), Balanced (60), Strict (85) or All (original detection and separate limits). Filtered modes rank active zones by score, then recency. The defaults allow two order blocks, one breaker and two gaps per direction. Overlap removal keeps the stronger zone when two same-direction zones of the same indicator overlap by at least 60% of the narrower zone.

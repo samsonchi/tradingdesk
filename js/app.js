@@ -1905,6 +1905,7 @@
 
     setTool(id, keepTemp) {
       closeMenus();
+      if (id !== 'cursor' && this.noteDrawing) this.tradeNotesFor(null);
       if (id === 'cursor') id = this.cursorToolId(this.cursorMode);
       const def = TD.TOOLS[id];
       if (!def) return;
@@ -1936,6 +1937,7 @@
       return this.state.drawings[k];
     },
     onDrawingsChanged() {
+      if (this.noteDrawing) this.tradeNotesFor(this.drawings.selected());
       if (this.state.rightPanel === 'objects' && this.state.rightOpen) this.renderRightPanel();
     },
 
@@ -1946,7 +1948,123 @@
       this.saveState();
     },
 
+    // A journal entry belongs to one chart drawing and travels with layout exports.
+    tradeNotesFor(d) {
+      const panel = $('#trade-notes');
+      if (!d || !['longpos', 'shortpos'].includes(d.type) || d.visible === false) {
+        panel.classList.add('hidden');
+        this.noteDrawing = null;
+        return;
+      }
+      const [entry, target, stop] = d.pts;
+      const long = d.type === 'longpos';
+      $('#tn-symbol').textContent = shortCode(this.state.symbol);
+      $('#tn-side').textContent = long ? 'Long' : 'Short';
+      $('#tn-side').className = long ? 'up' : 'down';
+      $('#tn-time').textContent = fmtTime(entry.t) + ' UTC';
+      $('#tn-entry').textContent = this.formatPrice(entry.p);
+      $('#tn-stop').textContent = this.formatPrice(stop?.p);
+      $('#tn-target').textContent = this.formatPrice(target?.p);
+      if (this.noteDrawing === d) return;
+      this.noteDrawing = d;
+      const reason = $('#tn-reason'), search = $('#tn-search'), options = $('#tn-options');
+      const selected = new Set(Array.isArray(d.journal?.tags) ? d.journal.tags.filter(t => typeof t === 'string') : []);
+      const tags = new Map();
+      const add = (name, group, aliases = '') => {
+        if (!tags.has(name)) tags.set(name, { group, match: (name + ' ' + aliases).toLowerCase() });
+      };
+      const indicator = (key, group) => {
+        const def = DEFS[key];
+        if (def) add(def.name, group, def.short);
+      };
+      for (const ind of this.state.indicators) if (ind.visible !== false) indicator(ind.type, 'On this chart');
+      for (const key of ['sweep', 'cisd', 'ifvg', 'mss', 'smt', 'crt', 'orderblocks', 'breakers',
+        'fvg', 'engineeredLiquidity', 'supportResistance', 'trendlines']) indicator(key, 'Price action');
+      for (const name of ['Higher timeframe bias', 'Break of structure', 'Change of character',
+        'Premium / discount', 'Session timing', 'Retest', 'Rejection candle']) add(name, 'Other confluences');
+      for (const key of Object.keys(DEFS)) indicator(key, 'Indicators');
+      for (const name of selected) add(name, 'Custom');
+      reason.value = d.journal?.text || '';
+      search.value = '';
+      const close = () => this.tradeNotesFor(null);
+      $('#tn-close').onclick = $('#tn-done').onclick = close;
+      panel.onkeydown = e => {
+        e.stopPropagation();
+        if (e.key === 'Escape') { e.preventDefault(); close(); }
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); this.saveNow(); }
+      };
+
+      // Group consecutive keystrokes into one chart undo operation.
+      let typing = false;
+      const save = textEdit => {
+        if (this.noteDrawing !== d || this.drawings.selected() !== d) return;
+        if (!textEdit || !typing) this.drawings.snapshot();
+        typing = textEdit;
+        d.journal = { text: reason.value, tags: [...selected] };
+        this.saveState();
+      };
+      reason.oninput = () => save(true);
+      reason.onblur = () => { typing = false; };
+      const renderSelected = () => {
+        $('#tn-count').textContent = selected.size ? '(' + selected.size + ')' : '';
+        const list = $('#tn-selected');
+        list.replaceChildren();
+        for (const tag of selected) {
+          const chip = document.createElement('button');
+          chip.textContent = tag + ' ×';
+          chip.setAttribute('aria-label', 'Remove ' + tag);
+          chip.onclick = () => { selected.delete(tag); save(false); renderSelected(); renderOptions(); };
+          list.appendChild(chip);
+        }
+      };
+      const renderOptions = () => {
+        const value = search.value.trim(), query = value.toLowerCase();
+        options.replaceChildren();
+        let group;
+        for (const [name, item] of tags) {
+          if (!item.match.includes(query)) continue;
+          if (item.group !== group) {
+            group = item.group;
+            const title = document.createElement('h3');
+            title.textContent = group;
+            options.appendChild(title);
+          }
+          const label = h('<label class="tn-option"><input type="checkbox"></label>');
+          const input = label.firstChild;
+          input.checked = selected.has(name);
+          input.onchange = () => {
+            if (input.checked) selected.add(name); else selected.delete(name);
+            save(false); renderSelected();
+          };
+          label.append(name);
+          options.appendChild(label);
+        }
+        if (value && ![...tags.keys()].some(name => name.toLowerCase() === query)) {
+          const custom = h('<button class="tn-option"></button>');
+          custom.textContent = '+ Add “' + value + '”';
+          custom.onclick = () => {
+            add(value, 'Custom'); selected.add(value); save(false);
+            search.value = ''; renderSelected(); renderOptions(); search.focus();
+          };
+          options.appendChild(custom);
+        }
+      };
+      search.oninput = renderOptions;
+      search.onkeydown = e => {
+        if (e.key !== 'Enter' || e.isComposing || !search.value.trim()) return;
+        e.preventDefault();
+        const inputs = $$('input', options);
+        const match = inputs.find(x => x.parentElement.textContent.toLowerCase() === search.value.trim().toLowerCase());
+        (match || (inputs.length === 1 ? inputs[0] : $('button', options)))?.click();
+      };
+      renderSelected();
+      renderOptions();
+      panel.classList.remove('hidden');
+      $('.tn-scroll', panel).scrollTop = 0;
+    },
+
     onSelectDrawing(d) {
+      this.tradeNotesFor(d);
       const tb = $('#draw-toolbar');
       if (!d) { tb.classList.add('hidden'); return; }
       const def = TD.TOOLS[d.type] || { props: [] };
