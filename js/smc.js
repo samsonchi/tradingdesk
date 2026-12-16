@@ -40,6 +40,196 @@
     return x == null || y == null ? null : [x, y];
   }
 
+  /* ---------- Order blocks, breakers and gaps ---------- */
+  const thresholds = { All: 0, Balanced: 60, 'High Quality': 75, Strict: 85 };
+  const intersects = (a, b) => a.bot <= b.top && b.bot <= a.top;
+  const touched = (z, bar) => bar.low <= z.top && bar.high >= z.bot;
+  const edge = (z) => z.dir > 0 ? z.bot : z.top;
+
+  // Use only completed 4x intervals. Compare successive confirmed swing highs and lows.
+  function higherTrend(b, iv) {
+    const groups = [], index = [];
+    for (const bar of b) {
+      const time = Math.floor(bar.time / (4 * iv));
+      let g = groups.at(-1);
+      if (!g || g.time !== time) {
+        g = { time, high: bar.high, low: bar.low };
+        groups.push(g);
+      }
+      g.high = Math.max(g.high, bar.high);
+      g.low = Math.min(g.low, bar.low);
+      index.push(groups.length - 2);
+    }
+    const swings = pivots(groups, 2), last = {}, direction = {};
+    let j = 0;
+    return index.map(i => {
+      while (j < swings.length && swings[j].i + 2 <= i) {
+        const { type, price } = swings[j++];
+        direction[type] = Math.sign(price - last[type]);
+        last[type] = price;
+      }
+      return direction.H === direction.L ? direction.H || 0 : 0;
+    });
+  }
+
+  function zoneContext(b, len, iv) {
+    const swings = pivots(b, len), trend = higherTrend(b, iv);
+    const levels = {}, broken = new Set(), tr = [];
+    let sum = 0, j = 0;
+    return b.map((bar, i) => {
+      const prev = b[i - 1]?.close ?? bar.open;
+      const atr = i >= 14 ? sum / 14 : Infinity;
+      tr.push(Math.max(bar.high, prev) - Math.min(bar.low, prev));
+      sum += tr[i] - (tr[i - 14] || 0);
+      while (j < swings.length && swings[j].i + len <= i) {
+        const q = swings[j++];
+        levels[q.type] = q;
+      }
+      const { H, L } = levels;
+      const pivot = bar.close > H?.price ? H : bar.close < L?.price ? L : null;
+      const bos = pivot && !broken.has(pivot) ? (pivot === H ? 1 : -1) : 0;
+      if (bos) broken.add(pivot);
+      const gap = i < 2 ? 0 : bar.low > b[i-2].high ? 1 : bar.high < b[i-2].low ? -1 : 0;
+      return { atr, trend: trend[i], bos, pivot, gap, mid: (H?.price + L?.price) / 2,
+        bullSweep: bar.low < L?.price && bar.close > L?.price,
+        bearSweep: bar.high > H?.price && bar.close < H?.price };
+    });
+  }
+
+  function qualifyZones(b, p, iv, kind) {
+    const len = Math.max(2, Math.floor(p.swingLength));
+    const ctx = zoneContext(b, len, iv), blocks = [], gaps = [], breakers = [];
+    const impulse = (i, d) => {
+      const bar = b[i], body = d * (bar.close - bar.open);
+      return body >= p.minBodyAtr * ctx[i].atr && body >= 0.6 * (bar.high - bar.low);
+    };
+    function score(z, strong, structure, confluence, before, type = 'ob') {
+      const { dir, at } = z, c = ctx[at];
+      let sweep = false;
+      for (let j = Math.max(0, before - 10); j <= before; j++)
+        if (dir > 0 ? ctx[j].bullSweep : ctx[j].bearSweep) sweep = true;
+      const aligned = c.trend === dir;
+      const location = dir * (c.mid - (z.top + z.bot) / 2) > 0;
+      z.score = 10 + 20 * strong + 20 * structure + 15 * confluence + 15 * sweep + 10 * aligned + 10 * location;
+      // Breakers already require a qualified parent, decisive failure and structure shift.
+      if (type === 'bb') z.score = 55 + 20 * strong + 10 * sweep + 10 * aligned + 5 * location;
+      if (type === 'fvg') {
+        const wide = z.top - z.bot >= 0.35 * c.atr;
+        z.score = 10 + 20 * strong + 20 * structure + 15 * confluence + 15 * wide + 10 * sweep + 10 * aligned;
+      }
+      z.allowed = (!p.requireDisplacement || strong) && (!p.requireLiquiditySweep || sweep) &&
+        (!p.requireHigherTimeframe || aligned);
+    }
+
+    for (let i = 2; i < b.length; i++) {
+      const c = ctx[i], d = c.bos;
+      if (d && Number.isFinite(c.atr)) {
+        // Last opposite candle at the origin of the leg, never an arbitrary fallback.
+        let k = i - 1;
+        while (k >= c.pivot.i && d * (b[k].close - b[k].open) >= 0) k--;
+        if (k >= c.pivot.i) {
+          const z = { dir: d, at: i, origin: k, top: b[k].high, bot: b[k].low };
+          let strong = false, imbalance = false;
+          for (let j = k + 1; j <= i; j++) {
+            strong ||= impulse(j, d);
+            imbalance ||= ctx[j].gap === d && j > k + 1 &&
+              Math.abs((d > 0 ? b[j].low - b[j-2].high : b[j-2].low - b[j].high)) >= p.minGapAtr * ctx[j].atr;
+          }
+          score(z, strong, true, imbalance, k);
+          if (d * (b[i].close - (d > 0 ? z.top : z.bot)) > 0) blocks.push(z);
+        }
+      }
+      if (kind !== 'fvg' || !c.gap) continue;
+      const dir = c.gap;
+      const z = { dir, at: i, origin: i - 1, top: dir > 0 ? b[i].low : b[i-2].low,
+        bot: dir > 0 ? b[i-2].high : b[i].high };
+      const size = z.top - z.bot;
+      if (size < p.minGapAtr * c.atr || size * 100 < p.minSizePct * b[i].close) continue;
+      const structure = [c, ctx[i-1], ctx[i-2]].some(x => x.bos === dir);
+      const overlap = blocks.some(o => o.dir === dir && o.score >= 75 && intersects(o, z) &&
+        !b.slice(o.at + 1, i + 1).some(bar => dir * (bar.close - edge(o)) < 0));
+      score(z, impulse(i - 1, dir), structure, overlap, i - 2, 'fvg');
+      gaps.push(z);
+    }
+
+    function lifecycle(z, gap) {
+      for (let j = z.at + 1; j < b.length; j++) {
+        const bar = b[j];
+        if (touched(z, bar)) z.first ??= j;
+        if (gap ? (z.dir > 0 ? bar.low <= z.bot : bar.high >= z.top) : z.dir * (bar.close - edge(z)) < 0) {
+          z.end = j;
+          break;
+        }
+      }
+    }
+    if (kind === 'fvg') {
+      for (const z of gaps) lifecycle(z, true);
+      return gaps;
+    }
+    for (const o of blocks) {
+      lifecycle(o, false);
+      if (kind !== 'bb' || o.score < 75 || o.end == null) continue;
+      const i = o.end, dir = -o.dir;
+      if (dir * (b[i].close - edge(o)) < 0.15 * ctx[i].atr) continue;
+      // Accept a shift up to three bars before or five bars after failure.
+      // A retest before confirmation cancels the setup.
+      const start = Math.max(o.at + 1, i - 3);
+      let at = i;
+      if (!ctx.slice(start, i + 1).some(c => c.bos === dir)) {
+        while (++at < b.length && at <= i + 5) {
+          if (touched(o, b[at]) || dir * (b[at].close - edge(o)) <= 0) break;
+          if (ctx[at].bos === dir) break;
+        }
+        if (at >= b.length || at > i + 5 || touched(o, b[at]) ||
+            dir * (b[at].close - edge(o)) <= 0 || ctx[at].bos !== dir) continue;
+      }
+      const z = { dir, at, origin: o.origin, top: o.top, bot: o.bot };
+      const strong = impulse(i, dir) || (i > start && impulse(i - 1, dir)) || impulse(at, dir);
+      score(z, strong, true, true, i - 1, 'bb');
+      lifecycle(z, false);
+      breakers.push(z);
+    }
+    return kind === 'bb' ? breakers : blocks;
+  }
+
+  function rankedZones(b, p, c, kind) {
+    const candidates = qualifyZones(b, p, c.iv || 60, kind);
+    const history = kind === 'ob' ? p.showBroken : kind === 'bb' ? p.showInvalidated : !p.hideFilled;
+    const ranked = candidates.filter(z => {
+      if (!z.allowed || (!history && z.end != null)) return false;
+      if (kind === 'fvg' && !(z.dir > 0 ? p.showBullish : p.showBearish)) return false;
+      if (z.first != null) {
+        if (p.freshOnly) return false;
+        z.score -= 10;
+        const mid = (z.top + z.bot) / 2;
+        const mitigated = b.slice(z.first, (z.end ?? b.length - 1) + 1)
+          .some(bar => z.dir > 0 ? bar.low <= mid : bar.high >= mid);
+        if (mitigated && p.hideMitigated) return false;
+        if (mitigated) z.score -= 10;
+      }
+      return z.score >= thresholds[p.mode];
+    }).sort((a, b) => (a.end != null) - (b.end != null) || b.score - a.score || b.at - a.at);
+    const selected = [];
+    for (const z of ranked) {
+      const same = selected.filter(x => x.dir === z.dir);
+      if (same.length >= Math.floor(z.dir > 0 ? p.maxBullish : p.maxBearish)) continue;
+      if (p.removeOverlaps && same.some(x => Math.min(z.top, x.top) - Math.max(z.bot, x.bot) >=
+          0.6 * Math.min(z.top - z.bot, x.top - x.bot))) continue;
+      selected.push(z);
+    }
+    return { shapes: selected.map(z => {
+      const bull = z.dir > 0, col = bull ? c.colors.bull : c.colors.bear;
+      const label = kind === 'fvg' ? 'FVG' : (bull ? 'Bull ' : 'Bear ') + kind.toUpperCase();
+      const end = z.end ?? (kind === 'fvg' && !p.extendUntilFilled ? Math.min(b.length - 1, z.at + 11) : null);
+      return { k: 'box', t1: b[z.at].time, t2: end == null ? null : b[end].time, p1: z.top, p2: z.bot,
+        fill: A(col, z.end == null ? 0.18 : 0.07), border: A(col, 0.7), dash: kind === 'bb' ? 1 : 0,
+        text: label + (p.showScore ? ' · ' + z.score + '/100' : ''), textColor: col,
+        zone: { id: kind + ':' + b[z.origin].time + ':' + z.dir, name: label, dir: z.dir, score: z.score,
+          top: z.top, bot: z.bot, active: z.end == null, from: z.at + 1, fresh: z.first == null } };
+    }) };
+  }
+
+  // Keep the original algorithms for All mode and historical comparisons.
   /* ---------- Fair Value Gaps ---------- */
   DEFS.fvg = {
     name: 'Fair Value Gap (FVG)', short: 'FVG', overlay: true, shapes: true, category: 'Smart Money',
@@ -120,7 +310,7 @@
     plots: [{ key: 'bull', title: 'Bullish OB', color: '#2962FF' }, { key: 'bear', title: 'Bearish OB', color: '#FF9800' }],
     calc(b, p, c) {
       const obs = orderBlocks(b, Math.max(2, +p.swingLength)).filter((o) => p.showBroken || o.broken == null);
-      const pick = (dir, max) => obs.filter((o) => o.dir === dir).slice(-Math.max(0, +max));
+      const pick = (dir, max) => max <= 0 ? [] : obs.filter((o) => o.dir === dir).slice(-Math.max(0, +max));
       return {
         shapes: [...pick(1, p.maxBullish), ...pick(-1, p.maxBearish)].map((o) => {
           const col = o.dir > 0 ? c.colors.bull : c.colors.bear;
@@ -140,7 +330,7 @@
       // a failed bullish OB becomes a bearish breaker (resistance) and vice-versa
       const bb = orderBlocks(b, Math.max(2, +p.swingLength)).filter((o) => o.broken != null && (p.showInvalidated || o.bbEnd == null))
         .map((o) => ({ ...o, bdir: -o.dir }));
-      const pick = (dir, max) => bb.filter((o) => o.bdir === dir).slice(-Math.max(0, +max));
+      const pick = (dir, max) => max <= 0 ? [] : bb.filter((o) => o.bdir === dir).slice(-Math.max(0, +max));
       return {
         shapes: [...pick(1, p.maxBullish), ...pick(-1, p.maxBearish)].map((o) => {
           const col = o.bdir > 0 ? c.colors.bull : c.colors.bear;
@@ -150,6 +340,38 @@
       };
     },
   };
+
+  for (const [key, kind] of [['orderblocks', 'ob'], ['breakers', 'bb'], ['fvg', 'fvg']]) {
+    const def = DEFS[key], legacy = def.calc, original = def.params;
+    const max = kind === 'bb' ? 1 : 2;
+    def.paramOptions = { mode: Object.keys(thresholds) };
+    const limits = kind === 'fvg' ? {} : { allMaxBullish: original.maxBullish, allMaxBearish: original.maxBearish };
+    def.params = { mode: 'High Quality', swingLength: 10, ...original, ...limits, maxBullish: max, maxBearish: max,
+      minBodyAtr: 0.8, minGapAtr: 0.15, requireDisplacement: true, requireLiquiditySweep: false,
+      requireHigherTimeframe: false, freshOnly: false, hideMitigated: true, removeOverlaps: true, showScore: false };
+    def.legendParams = ['mode'];
+    def.normalize = saved => {
+      const p = { ...def.params, ...saved };
+      if (!Object.hasOwn(thresholds, p.mode)) p.mode = 'High Quality';
+      for (const k of ['maxBullish', 'maxBearish']) {
+        if (saved?.mode == null && kind !== 'fvg' && saved?.[k] != null) {
+          p[k === 'maxBullish' ? 'allMaxBullish' : 'allMaxBearish'] = saved[k];
+          if (saved[k] === original[k]) p[k] = max;
+        }
+      }
+      return p;
+    };
+    def.calc = (bars, saved, c) => {
+      const p = def.normalize(saved);
+      const n = Math.max(0, bars.length - (c.live ? 1 : 0));
+      if (p.mode === 'All') return legacy(bars.slice(0, n), { ...p, swingLength: Math.floor(p.swingLength),
+        maxBullish: p.allMaxBullish, maxBearish: p.allMaxBearish }, c);
+      const offset = Math.max(0, n - LOOKBACK);
+      const result = rankedZones(bars.slice(offset, n), p, c, kind);
+      for (const s of result.shapes) s.zone.from += offset;
+      return result;
+    };
+  }
 
   /* ---------- Market structure: HH / HL / LH / LL, zigzag, BOS / CHoCH ---------- */
   DEFS.structure = {

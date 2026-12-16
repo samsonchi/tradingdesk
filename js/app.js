@@ -790,6 +790,7 @@
       for (const ind of this.state.indicators) {
         const def = DEFS[ind.type];
         if (!def) continue;
+        if (def.normalize) ind.params = def.normalize(ind.params);
         const paneIdx = def.overlay ? 0 : pane++;
         const priceBased = def.overlay || ['atr', 'macd', 'mom', 'stdev'].includes(ind.type);
         const precision = priceBased ? d : 2;
@@ -822,7 +823,7 @@
         if (!bars.length) { e.plots.forEach((p) => p.series.setData([])); e.res = null; continue; }
         if (e.def.shapes && !full && e.res && e.shapeLen === bars.length && Date.now() - (e.shapeAt || 0) < 1000) continue;
         let res;
-        const ctx = { iv: this.intervalSec(), colors: Object.fromEntries(e.def.plots.map((pl) => [pl.key, (e.ind.colors && e.ind.colors[pl.key]) || pl.color])) };
+        const ctx = { iv: this.intervalSec(), live: !this.replay.active, colors: Object.fromEntries(e.def.plots.map((pl) => [pl.key, (e.ind.colors && e.ind.colors[pl.key]) || pl.color])) };
         try { res = e.def.calc(bars, e.ind.params, ctx); } catch (err) { console.error(err); continue; }
         e.res = res;
         if (e.def.shapes) {
@@ -864,7 +865,7 @@
         const inside = last.low <= z.top && last.high >= z.bot;
         const was = e.touch.inside.get(z.id);
         e.touch.inside.set(z.id, inside);
-        if (fresh || was === undefined || !inside || was) continue;  // need a fresh outside → inside transition
+        if (fresh || (was === undefined && z.from !== n - 1) || z.fresh === false || !inside || was) continue;  // need a fresh outside → inside transition
         const fid = `${sym}|${this.state.interval}|${z.id}`;
         if (fired.includes(fid)) continue;
         fired.push(fid); if (fired.length > 500) fired.splice(0, fired.length - 500);
@@ -1427,6 +1428,21 @@
         else el = h(`<input type="number" step="${String(v).includes('.') ? '0.01' : '1'}" value="${ind.params[k]}"/>`);
         inputs[k] = el; g.appendChild(el);
       }
+      if (def.normalize) {
+        const shared = ['mode', 'alertOnTouch', 'showBroken', 'showInvalidated', 'showBullish',
+          'showBearish', 'extendUntilFilled', 'hideFilled', 'minSizePct'];
+        if (ind.type !== 'fvg') shared.push('swingLength');
+        const updateMode = () => {
+          const all = inputs.mode.value === 'All';
+          for (const [key, el] of Object.entries(inputs)) {
+            const legacy = ['maxShown', 'allMaxBullish', 'allMaxBearish'].includes(key);
+            const hide = !shared.includes(key) && legacy !== all;
+            el.style.display = el.previousElementSibling.style.display = hide ? 'none' : '';
+          }
+        };
+        inputs.mode.onchange = updateMode;
+        updateMode();
+      }
       g.appendChild(h('<div class="form-sec">Style</div>'));
       const colors = {};
       for (const p of def.plots) {
@@ -1440,7 +1456,7 @@
           { label: 'Defaults', onClick: (m) => { ind.params = { ...def.params }; ind.colors = {}; m.close(); this.rebuildIndicators(); this.saveState(); } },
           { label: 'Cancel', onClick: (m) => m.close() },
           { label: 'Ok', cls: 'primary', onClick: (m) => {
-            for (const [k, el] of Object.entries(inputs)) { const dv = def.params[k]; ind.params[k] = el.tagName === 'SELECT' ? el.value : typeof dv === 'boolean' ? el.checked : typeof dv === 'string' ? (el.value.trim() || dv) : el.value === '' || !isFinite(+el.value) ? dv : dv > 0 && +el.value <= 0 ? dv : Math.max(+el.value, 0); }
+            for (const [k, el] of Object.entries(inputs)) { const dv = def.params[k]; ind.params[k] = el.tagName === 'SELECT' ? el.value : typeof dv === 'boolean' ? el.checked : typeof dv === 'string' ? (el.value.trim() || dv) : el.value === '' || !isFinite(+el.value) ? dv : dv > 0 && +el.value <= 0 && !(def.normalize && /max(Bullish|Bearish)/i.test(k)) ? dv : Math.max(+el.value, 0); }
             ind.colors = Object.fromEntries(Object.entries(colors).map(([k, el]) => [k, el.value]));
             if ((ind.params.alertOnTouch || ind.params.alertOnSweep || ind.params.alertOnCRT) && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission();
             m.close(); this.rebuildIndicators(); this.saveState(); this.renderRightPanel();

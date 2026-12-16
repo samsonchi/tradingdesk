@@ -68,3 +68,11 @@ vendor/lightweight-charts.js   TradingView Lightweight Charts v5.3 (Apache-2.0)
 - Deriv only serves about **one year of daily history** and a limited window of intraday data, so 5Y and All show whatever exists.
 - Forex, OTC indices and metals close on weekends. History still loads, but live streaming starts when the market reopens. Synthetic indices and crypto trade 24/7.
 - Deriv candles have no volume, so there are no volume-based indicators.
+
+## Order blocks, breaker blocks and fair value gaps
+
+Open an indicator's settings to choose **High Quality** (default, 75/100), Balanced (60), Strict (85) or All (original detection and separate limits). Filtered modes rank active zones by score, then recency. The defaults allow two order blocks, one breaker and two gaps per direction. Overlap removal keeps the stronger zone when two same-direction zones of the same indicator overlap by at least 60% of the narrower zone.
+
+New signals use closed candles. Filtered boxes start at confirmation. Alert On Touch watches the live candle against confirmed zones. Fresh Only excludes any touched zone. Hide Mitigated excludes zones penetrated halfway. Further settings control score labels, liquidity sweeps, displacement and agreement with completed 4× timeframe swings.
+
+Displacement defaults to a directional body at least 0.8 times the prior 14-bar mean true range (ATR) and 60% of candle range. Gaps must span at least 0.15 ATR. Order blocks use the last opposing candle before a swing break. Breakers require a parent scoring at least 75, a close at least 0.15 ATR through it and an opposing swing break in the same reversal. Scores reflect confluence and freshness. See the [backtest results and reproduction steps](tests/zone-results.md).
